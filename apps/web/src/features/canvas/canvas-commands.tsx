@@ -1,5 +1,5 @@
-import { EDGELESS_MARKDOWN_SHAPE_TYPE, EDGELESS_MINDMAP_SHAPE_TYPE } from '@edgeless/shared'
-import { Download, GitFork, Link2 } from 'lucide-react'
+import { EDGELESS_MARKDOWN_SHAPE_TYPE, EDGELESS_MINDMAP_SHAPE_TYPE, EDGELESS_TABLE_SHAPE_TYPE } from '@edgeless/shared'
+import { Download, GitFork, Link2, Table2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { createShapeId, useEditor, useToasts, useValue } from 'tldraw'
@@ -11,6 +11,7 @@ import { insertLinkCard, linkErrorMessage } from './shapes/link-card/link-action
 import { markdownSize } from './shapes/markdown/markdown-shape'
 import { addMindmapNode, insertMindmap, organizeMindmap, registerMindmapEffects } from './shapes/mindmap/mindmap-actions'
 import { focusCanvas } from './shapes/shape-content'
+import { tableSize } from './shapes/table/table-shape'
 
 const exportFormats = ['png', 'svg', 'pdf'] as const
 
@@ -78,13 +79,13 @@ export function CanvasCommands({ target, title }: { target: HTMLElement | null, 
     return () => container.removeEventListener('keydown', onKeyDown, true)
   }, [editor])
 
-  function insertMarkdown() {
+  function insertCard(type: typeof EDGELESS_MARKDOWN_SHAPE_TYPE | typeof EDGELESS_TABLE_SHAPE_TYPE, size: { w: number; h: number }) {
     const point = editor.getViewportPageBounds().center
     const id = createShapeId()
     editor.setCurrentTool('select.idle')
-    editor.markHistoryStoppingPoint('insert markdown')
-    editor.createShape({ id, type: EDGELESS_MARKDOWN_SHAPE_TYPE, parentId: editor.getCurrentPageId(),
-      x: point.x - markdownSize.w / 2, y: point.y - markdownSize.h / 2 }).select(id)
+    editor.markHistoryStoppingPoint('insert canvas card')
+    editor.createShape({ id, type, parentId: editor.getCurrentPageId(),
+      x: point.x - size.w / 2, y: point.y - size.h / 2 }).select(id)
     focusCanvas(editor)
   }
 
@@ -111,7 +112,10 @@ export function CanvasCommands({ target, title }: { target: HTMLElement | null, 
       editor.run(() => organizeMindmap(editor, selected.props.treeId))
       focusCanvas(editor)
     }}>整理导图</button>
-    <button type="button" className="button" disabled={readonly} onClick={insertMarkdown}>Markdown</button>
+    <button type="button" className="button" disabled={readonly}
+      onClick={() => insertCard(EDGELESS_MARKDOWN_SHAPE_TYPE, markdownSize)}>Markdown</button>
+    <button type="button" className="button" disabled={readonly}
+      onClick={() => insertCard(EDGELESS_TABLE_SHAPE_TYPE, tableSize)}><Table2 size={15} aria-hidden="true" />表格</button>
     <button type="button" className="button" disabled={readonly} ref={linkTrigger} onClick={() => setLinkUrl('')}>
       <Link2 size={15} aria-hidden="true" />链接卡片
     </button>

@@ -1,4 +1,7 @@
-import { EDGELESS_FILE_SHAPE_TYPE, EDGELESS_LINK_SHAPE_TYPE, EDGELESS_MARKDOWN_SHAPE_TYPE, EDGELESS_MINDMAP_SHAPE_TYPE } from '@edgeless/shared'
+import {
+  EDGELESS_FILE_SHAPE_TYPE, EDGELESS_LINK_SHAPE_TYPE, EDGELESS_MARKDOWN_SHAPE_TYPE, EDGELESS_MINDMAP_SHAPE_TYPE,
+  EDGELESS_PDF_PAGE_SHAPE_TYPE, EDGELESS_TABLE_SHAPE_TYPE,
+} from '@edgeless/shared'
 import { createShapeId, createTLSchema, createTLSchemaFromUtils, createTLStore, defaultShapeSchemas, Editor, HistoryManager, PageRecordType, T } from 'tldraw'
 import type { TLShape, TLHistoryBatchOptions } from 'tldraw'
 import { expect, it } from 'vitest'
@@ -7,8 +10,10 @@ import { syncedShapeUtils } from './shape-utils'
 import { EdgelessLinkShapeUtil } from './shapes/link-card/link-shape'
 import { EdgelessMarkdownShapeUtil } from './shapes/markdown/markdown-shape'
 import { EdgelessMindmapShapeUtil } from './shapes/mindmap/mindmap-shape'
+import { EdgelessPdfPageShapeUtil } from './shapes/pdf/pdf-shape'
+import { EdgelessTableShapeUtil } from './shapes/table/table-shape'
 
-it('画布同步保留内置形状迁移，四种自定义形状与服务端验证规则一致', () => {
+it('画布同步保留内置形状迁移，六种自定义形状与服务端验证规则一致', () => {
   const client = createTLSchemaFromUtils({ shapeUtils: syncedShapeUtils })
   const serverProps = {
     w: T.number, h: T.number, assetId: T.string.nullable(), fileName: T.string, mime: T.string,
@@ -26,6 +31,14 @@ it('画布同步保留内置形状迁移，四种自定义形状与服务端验�
       w: T.number, h: T.number, url: T.string, title: T.string, description: T.string, siteName: T.string,
       imageAssetId: T.string.nullable(), faviconUrl: T.string, status: T.literalEnum('loading', 'ready', 'fallback'),
     } },
+    [EDGELESS_PDF_PAGE_SHAPE_TYPE]: { props: {
+      w: T.number, h: T.number, pdfAssetId: T.string, pageAssetId: T.string,
+      pageNumber: T.number, pageCount: T.number, fileName: T.string, groupId: T.string,
+    } },
+    [EDGELESS_TABLE_SHAPE_TYPE]: { props: {
+      w: T.number, h: T.number, title: T.string,
+      columns: T.arrayOf(T.object({ id: T.string, width: T.number })), rows: T.arrayOf(T.arrayOf(T.string)),
+    } },
   } })
   expect(client.serialize()).toEqual(server.serialize())
 
@@ -42,6 +55,8 @@ it('画布同步保留内置形状迁移，四种自定义形状与服务端验�
     [EdgelessMindmapShapeUtil, { side: 'unknown', parentId: 12 }],
     [EdgelessMarkdownShapeUtil, { content: null }],
     [EdgelessLinkShapeUtil, { status: 'unknown', imageAssetId: 12 }],
+    [EdgelessPdfPageShapeUtil, { pdfAssetId: null, pageAssetId: null, pageNumber: '1', groupId: 5 }],
+    [EdgelessTableShapeUtil, { columns: [{ id: 'col', width: '128' }], rows: [['a', 2]] }],
   ] as const
   for (const [util, invalid] of examples) {
     const record = { ...shape, type: util.type, props: util.prototype.getDefaultProps() }

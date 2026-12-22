@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query'
 import { LoaderCircle } from 'lucide-react'
-import { StrictMode, useCallback, useEffect, useRef } from 'react'
+import { StrictMode, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api, onUnauthorized } from './api'
 import { openAuthChannel } from './auth-channel'
+import { registerShareTarget } from './features/pwa/share-target'
 import { Login } from './login'
 import { Shell } from './shell'
 import './styles.css'
@@ -14,6 +15,7 @@ const authKey = ['auth', 'me'] as const
 function App() {
   const queryClient = useQueryClient()
   const channel = useRef<ReturnType<typeof openAuthChannel>>(undefined)
+  const [sessionExpired, setSessionExpired] = useState(false)
   const session = useQuery({
     queryKey: authKey,
     queryFn: ({ signal }) => api.me(signal),
@@ -33,7 +35,10 @@ function App() {
     const unsubscribe = onUnauthorized(() => {
       const wasSignedIn = Boolean(queryClient.getQueryData(authKey))
       clearSession()
-      if (wasSignedIn) authChannel?.signOut()
+      if (wasSignedIn) {
+        setSessionExpired(true)
+        authChannel?.signOut()
+      }
     })
     return () => {
       unsubscribe()
@@ -55,7 +60,10 @@ function App() {
       </main>
     )
   }
-  if (!session.data) return <Login onLogin={value => queryClient.setQueryData(authKey, value)} />
+  if (!session.data) return <Login sessionExpired={sessionExpired} onLogin={value => {
+    setSessionExpired(false)
+    queryClient.setQueryData(authKey, value)
+  }} />
 
   return <Shell key={session.data.id} session={session.data} onSignOut={() => {
     clearSession()
@@ -63,6 +71,7 @@ function App() {
   }} />
 }
 
+registerShareTarget()
 createRoot(document.getElementById('root')!).render(
   <StrictMode><QueryClientProvider client={authClient}><App /></QueryClientProvider></StrictMode>,
 )

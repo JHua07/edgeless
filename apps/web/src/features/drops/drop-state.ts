@@ -1,9 +1,11 @@
-import type { DropListResponse, DropWsEvent } from '@edgeless/shared'
+import type { DropListResponse, DropWithAsset, DropWsEvent } from '@edgeless/shared'
 
 export type DropsState = DropListResponse & { deletedSeqs?: readonly number[] }
 
 export const dropsKey = ['drops'] as const
 export const dropFiltersKey = ['drop-filters'] as const
+export const focusedDropKey = ['focused-drop'] as const
+export type FocusedDropState = { seq: number; drop: DropWithAsset | null }
 export const dropDragType = 'application/x-edgeless-drop'
 export const emptyDrops: DropsState = { items: [], latestSeq: 0 }
 const maxDeletedSeqs = 2048

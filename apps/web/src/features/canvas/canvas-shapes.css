@@ -85,6 +85,85 @@
   pointer-events: auto;
 }
 .markdown-export { height: 100%; overflow: hidden; }
+.canvas-pdf-page { background: #fff; box-shadow: 0 0 0 1px #d9e0e7, 0 3px 12px #1f3b561a; }
+.canvas-pdf-page > img { display: block; width: 100%; height: 100%; }
+.pdf-page-bar {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  min-width: min(100%, 400px);
+  width: 100%;
+  height: 27px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 5px;
+  color: #30485b;
+  background: #f0f4f8;
+  border-radius: 5px 5px 0 0;
+  font: 12px system-ui, sans-serif;
+}
+.pdf-page-bar > strong { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pdf-page-actions { display: flex; align-items: center; gap: 4px; }
+.pdf-page-actions .canvas-card-action { font-size: 11px; padding: 2px 5px; text-decoration: none; }
+.pdf-range { display: grid; border: 0; padding: 0; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pdf-range legend { padding-bottom: 8px; }
+.pdf-dialog-actions { flex-wrap: wrap; }
+.canvas-table {
+  color: #202b35;
+  background: #fff;
+  border-radius: 7px;
+  box-shadow: 0 0 0 1px #d9e0e7, 0 3px 12px #1f3b561a;
+  font: 14px/1.35 system-ui, sans-serif;
+}
+.table-surface[data-editing=true] { pointer-events: auto; }
+.table-surface .canvas-card-header { height: 38px; padding: 0 7px; }
+.table-surface .canvas-card-header input { min-width: 0; width: 100%; font: inherit; }
+.table-tools {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  display: flex;
+  gap: 5px;
+  padding: 4px 0;
+}
+.table-grid { display: grid; }
+.table-cell {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid #d9e0e7;
+  border-bottom: 1px solid #d9e0e7;
+  font-size: 13px;
+}
+.table-cell[data-header=true] { background: #eef3f7; font-weight: 650; }
+.table-cell > span { padding: 5px 7px; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.table-cell > textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 7px;
+  border: 0;
+  resize: none;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+}
+.table-cell > textarea:focus { outline: 2px solid #5485af; outline-offset: -2px; }
+.table-divider {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  right: -3px;
+  width: 7px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+}
+.table-divider:is(:hover, :focus-visible, :active) { background: #5485af; }
 .markdown-preview > :first-child { margin-top: 0; }
 .markdown-preview :is(p, ul, ol, blockquote, pre, table) { margin: 0 0 .7em; }
 .markdown-preview :is(h1, h2, h3, h4, h5, h6) { margin: .7em 0 .4em; line-height: 1.2; }

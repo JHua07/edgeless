@@ -1,7 +1,7 @@
 import type { RoomSnapshot } from '@tldraw/sync-core'
 import {
   EDGELESS_FILE_SHAPE_TYPE, EDGELESS_LINK_SHAPE_TYPE, EDGELESS_MARKDOWN_SHAPE_TYPE, EDGELESS_MINDMAP_SHAPE_TYPE,
-  type NotebookSnapshot,
+  EDGELESS_PDF_PAGE_SHAPE_TYPE, EDGELESS_TABLE_SHAPE_TYPE, type NotebookSnapshot,
 } from '@edgeless/shared'
 import type { Db } from '../../db/index.js'
 import { refreshNotebookIndex } from '../notebooks/fts.js'
@@ -19,8 +19,17 @@ function extractText(snapshot: RoomSnapshot) {
     }
     if (record.typeName !== 'shape') continue
     const props = record.props
-    if (record.type === EDGELESS_FILE_SHAPE_TYPE) {
+    if (record.type === EDGELESS_FILE_SHAPE_TYPE || record.type === EDGELESS_PDF_PAGE_SHAPE_TYPE) {
       if (typeof props?.fileName === 'string') text.push(props.fileName)
+    }
+    if (record.type === EDGELESS_TABLE_SHAPE_TYPE) {
+      if (typeof props?.title === 'string') text.push(props.title)
+      if (Array.isArray(props?.rows)) {
+        for (const row of props.rows) {
+          if (!Array.isArray(row)) continue
+          for (const cell of row) if (typeof cell === 'string' && cell.trim()) text.push(cell)
+        }
+      }
     }
     if (record.type === EDGELESS_MINDMAP_SHAPE_TYPE && typeof props?.text === 'string') text.push(props.text)
     if (record.type === EDGELESS_MARKDOWN_SHAPE_TYPE || record.type === EDGELESS_LINK_SHAPE_TYPE) {

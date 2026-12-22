@@ -5,7 +5,7 @@ import type { FormEvent } from 'react'
 import { api, loginErrorMessage } from './api'
 import { describeDevice } from './device'
 
-export function Login({ onLogin }: { onLogin: (session: SessionInfo) => void }) {
+export function Login({ onLogin, sessionExpired }: { onLogin: (session: SessionInfo) => void; sessionExpired?: boolean }) {
   const [password, setPassword] = useState('')
   const [deviceLabel, setDeviceLabel] = useState(() => describeDevice(navigator.userAgent))
   const [busy, setBusy] = useState(false)
@@ -30,6 +30,7 @@ export function Login({ onLogin }: { onLogin: (session: SessionInfo) => void }) 
       <section className="login-card" aria-labelledby="login-title">
         <div className="brand-icon"><Layers2 size={23} aria-hidden="true" /></div>
         <h1 id="login-title">登录 Edgeless</h1>
+        {sessionExpired && <p role="alert">登录已失效，请重新登录。</p>}
         <form className="form-stack" onSubmit={submit}>
           <label>密码
             <input type="password" autoComplete="current-password" required maxLength={1024}

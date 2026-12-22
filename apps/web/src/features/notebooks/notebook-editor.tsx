@@ -12,7 +12,7 @@ import { SnapshotHistory, snapshotRestoreKey } from './snapshot-history'
 const NotebookCanvas = lazy(() => import('../canvas/notebook-canvas'))
 
 export function NotebookEditor({
-  id, folders, onBack, onRemove, confirmRemove, onUnsyncedRiskChange, onInsertChange, onDropSent, leading, trailing,
+  id, folders, onBack, onRemove, confirmRemove, onUnsyncedRiskChange, onInsertChange, onEditingCheckChange, onDropSent, leading, trailing,
 }: {
   id: string
   folders: Folder[]
@@ -21,6 +21,7 @@ export function NotebookEditor({
   confirmRemove: (id: string) => boolean
   onUnsyncedRiskChange: (hasRisk: boolean) => void
   onInsertChange: (insert: InsertCanvasDrop | null) => void
+  onEditingCheckChange: (check: (() => boolean) | null) => void
   onDropSent: (drop: DropWithAsset) => void
   leading?: ReactNode
   trailing?: ReactNode
@@ -93,7 +94,8 @@ export function NotebookEditor({
           <Suspense fallback={<div className="canvas-message" role="status">正在加载画布工具…</div>}>
             <NotebookCanvas notebookId={id} title={notebook.title} statusTarget={statusTarget} transferTarget={transferTarget} commandTarget={commandTarget}
               restoreGeneration={notebook.restoreGeneration} onSyncedChange={setSynced}
-              onUnsyncedRiskChange={onUnsyncedRiskChange} onInsertChange={onInsertChange} onDropSent={onDropSent} />
+              onUnsyncedRiskChange={onUnsyncedRiskChange} onInsertChange={onInsertChange}
+              onEditingCheckChange={onEditingCheckChange} onDropSent={onDropSent} />
           </Suspense>
         </CanvasBoundary>
       )}

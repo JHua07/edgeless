@@ -20,6 +20,7 @@ import {
   notebookSnapshotListSchema, notebookSnapshotSchema, createSnapshotRequestSchema, restoreSnapshotResponseSchema,
   unfurlRequestSchema, unfurlResponseSchema,
   sessionInfoSchema,
+  searchQuerySchema, searchResponseSchema,
   updateFolderRequestSchema,
   updateNotebookRequestSchema,
 } from '@edgeless/shared'
@@ -30,6 +31,7 @@ import type {
   Asset, AssetUploadResponse, CreateApiTokenRequest, CreateFolderRequest, CreateNotebookRequest,
   Folder, LoginRequest, Notebook, NotebookListQuery, UpdateFolderRequest, UpdateNotebookRequest,
   CreateSnapshotRequest, NotebookSnapshot, RestoreSnapshotResponse, UnfurlRequest, UnfurlResponse,
+  SearchScope, SearchResponse,
 } from '@edgeless/shared'
 
 export class HttpError extends Error {
@@ -159,6 +161,11 @@ function uploadWithProgress<T>(
 }
 
 export const api = {
+  async fetchAuthed(url: string, signal?: AbortSignal) {
+    const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', signal })
+    if (response.status === 401) notifyUnauthorized()
+    return response
+  },
   login: (body: LoginRequest) => read('/api/auth/login', sessionInfoSchema, json(loginRequestSchema.parse(body))),
   async me(signal?: AbortSignal) {
     try {
@@ -233,6 +240,11 @@ export const api = {
     read(resource('assets', id), assetSchema, json(updateAssetRequestSchema.parse(body), 'PATCH')),
   deleteAsset: (id: string, force = false) =>
     request(`${resource('assets', id)}${force ? '?force=1' : ''}`, { method: 'DELETE' }),
+  async search(q: string, scope?: SearchScope, limit?: number, signal?: AbortSignal): Promise<SearchResponse> {
+    const query = searchQuerySchema.parse({ q, scope, limit })
+    const params = new URLSearchParams({ q: query.q, scope: query.scope, limit: String(query.limit) })
+    return read(`/api/search?${params}`, searchResponseSchema, { signal })
+  },
   drops(query: DropListQuery = {}, signal?: AbortSignal): Promise<DropListResponse> {
     const { after, limit, kind, pinned } = dropListQuerySchema.parse(query)
     const params = new URLSearchParams({ limit: String(limit) })

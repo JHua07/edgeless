@@ -1,8 +1,11 @@
-import { EDGELESS_FILE_SHAPE_TYPE, EDGELESS_LINK_SHAPE_TYPE, EDGELESS_MARKDOWN_SHAPE_TYPE, EDGELESS_MINDMAP_SHAPE_TYPE } from '@edgeless/shared'
+import {
+  EDGELESS_FILE_SHAPE_TYPE, EDGELESS_LINK_SHAPE_TYPE, EDGELESS_MARKDOWN_SHAPE_TYPE, EDGELESS_MINDMAP_SHAPE_TYPE,
+  EDGELESS_PDF_PAGE_SHAPE_TYPE, EDGELESS_TABLE_SHAPE_TYPE,
+} from '@edgeless/shared'
 import type { DropListResponse, DropWithAsset, EdgelessFileShapeProps } from '@edgeless/shared'
 import { useQueryClient } from '@tanstack/react-query'
-import { Send } from 'lucide-react'
-import { useEffect, useEffectEvent, useState } from 'react'
+import { FileUp, Send } from 'lucide-react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   createShapeId, defaultHandleExternalFileContent, renderPlaintextFromRichText, toRichText,
@@ -13,15 +16,20 @@ import { api } from '../../api'
 import { maxAssetSize } from '../../lib/files'
 import { initDeviceDrop, sendExistingAsset } from '../drops/drop-actions'
 import type { InsertCanvasDrop } from '../drops/drop-actions'
-import { dropDragType, dropFiltersKey, dropsKey } from '../drops/drop-state'
-import type { DropsState } from '../drops/drop-state'
+import { dropDragType, dropFiltersKey, dropsKey, focusedDropKey } from '../drops/drop-state'
+import type { DropsState, FocusedDropState } from '../drops/drop-state'
 import { assetsKey } from '../gallery/asset-queries'
 import { findOrUploadAsset } from './asset-store'
 import { completeFileCard, fileCardSize } from './edgeless-file-shape'
+import { PdfImportDialog } from './shapes/pdf/pdf-dialog'
+import type { PdfImportRequest } from './shapes/pdf/pdf-dialog'
+import { isPdfFile } from './shapes/pdf/pdf-range'
+import { tableMarkdown } from './shapes/table/table-paste'
 
 export type CanvasTransferProps = {
   transferTarget: HTMLElement | null
   onInsertChange: (insert: InsertCanvasDrop | null) => void
+  onEditingCheckChange: (check: (() => boolean) | null) => void
   onDropSent: (drop: DropWithAsset) => void
 }
 
@@ -68,7 +76,9 @@ function insertDrop(editor: Editor, drop: DropWithAsset, point = editor.getViewp
   })
 }
 
-export function CanvasTransfer({ transferTarget, onInsertChange, onDropSent }: CanvasTransferProps) {
+export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckChange, onDropSent, commandTarget }: CanvasTransferProps & {
+  commandTarget: HTMLElement | null
+}) {
   const editor = useEditor()
   const toasts = useToasts()
   const { addToast } = toasts
@@ -76,8 +86,16 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onDropSent }: C
   const msg = useEffectEvent(translate)
   const client = useQueryClient()
   const [sending, setSending] = useState(false)
+  const [pdfQueue, setPdfQueue] = useState<PdfImportRequest[]>([])
+  const pdfPicker = useRef<HTMLInputElement>(null)
+  const pdfTrigger = useRef<HTMLButtonElement>(null)
   const readonly = useValue('canvas readonly', () => editor.getIsReadonly(), [editor])
   const hasSelection = useValue('canvas selection', () => editor.getSelectedShapeIds().length > 0, [editor])
+
+  useEffect(() => {
+    onEditingCheckChange(() => Boolean(editor.getEditingShapeId()))
+    return () => onEditingCheckChange(null)
+  }, [editor, onEditingCheckChange])
 
   useEffect(() => {
     if (readonly) return
@@ -95,10 +113,11 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onDropSent }: C
       event.stopPropagation()
       const seq = Number(event.dataTransfer.getData(dropDragType))
       const main = client.getQueryData<DropsState>(dropsKey)
+      const focused = client.getQueryData<FocusedDropState>(focusedDropKey)
       const filtered = client.getQueriesData<DropListResponse>({ queryKey: dropFiltersKey })
       const drop = main?.deletedSeqs?.includes(seq) ? undefined : (
         main?.items.find(item => item.seq === seq)
-        ?? filtered.flatMap(([, data]) => data?.items ?? []).find(item => item.seq === seq)
+        ?? (focused?.seq === seq ? focused.drop : filtered.flatMap(([, data]) => data?.items ?? []).find(item => item.seq === seq))
       )
       if (drop) {
         try {
@@ -131,22 +150,29 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onDropSent }: C
       }
     }
 
-    async function handleFiles(files: File[], point?: VecLike) {
+    async function handleFiles(files: File[], point?: VecLike, attachPdfs = false) {
+      if (controller.signal.aborted || editor.getIsReadonly()) return
       if (files.length > editor.options.maxFilesAtOnce) {
         addToast({ title: `每次最多可添加 ${editor.options.maxFilesAtOnce} 个文件。`, severity: 'error' })
         return
       }
       const images: File[] = []
       const attachments: File[] = []
+      const pdfs: File[] = []
       for (const file of files) {
         if (file.size > maxAssetSize) {
           addToast({ title: `「${file.name}」超过 20 MiB。`, severity: 'error' })
-        } else if (file.type.startsWith('image/')) images.push(file)
+        } else if (!attachPdfs && isPdfFile(file)) pdfs.push(file)
+        else if (file.type.startsWith('image/')) images.push(file)
         else attachments.push(file)
       }
       const center = point ?? (editor.inputs.getShiftKey()
         ? editor.inputs.getCurrentPagePoint()
         : editor.getViewportPageBounds().center)
+      if (pdfs.length) setPdfQueue(queue => [...queue, ...pdfs.map((file, index) => {
+        const pdfPoint = { x: center.x + (index + Number(images.length + attachments.length > 0)) * 840, y: center.y }
+        return { id: crypto.randomUUID(), file, point: pdfPoint, asAttachment: () => void handleFiles([file], pdfPoint, true) }
+      })])
       const uploads = attachments.map((file, index) => {
         const id = createShapeId()
         return { id, file, type: EDGELESS_FILE_SHAPE_TYPE, x: center.x - fileCardSize.w / 2,
@@ -187,6 +213,7 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onDropSent }: C
     }
     editor.registerExternalContentHandler('files', ({ files, point }) => handleFiles(files, point))
     return () => {
+      editor.registerExternalContentHandler('files', null)
       for (const id of pending) updateFile(id, { status: 'failed' })
       controller.abort()
     }
@@ -198,12 +225,14 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onDropSent }: C
     let sent = 0
     let skipped = 0
     let failed = 0
+    const sentPdfs = new Set<string>()
     try {
       for (const shape of shapes) {
         try {
           const text = shape.type === 'text' || shape.type === 'note' ? renderPlaintextFromRichText(editor, shape.props.richText)
             : shape.type === EDGELESS_MINDMAP_SHAPE_TYPE ? shape.props.text
             : shape.type === EDGELESS_MARKDOWN_SHAPE_TYPE ? shape.props.content
+            : shape.type === EDGELESS_TABLE_SHAPE_TYPE ? tableMarkdown(shape.props)
             : shape.type === EDGELESS_LINK_SHAPE_TYPE ? [shape.props.title, shape.props.url].filter(Boolean).join('\n') : null
           if (text !== null) {
             if (!text.trim()) { skipped++; continue }
@@ -211,10 +240,13 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onDropSent }: C
             onDropSent(drop)
           } else {
             const id = shape.type === EDGELESS_FILE_SHAPE_TYPE && shape.props.status === 'ready' ? shape.props.assetId
+              : shape.type === EDGELESS_PDF_PAGE_SHAPE_TYPE ? shape.props.pdfAssetId
               : shape.type === 'image' && shape.props.assetId ? editor.getAsset(shape.props.assetId)?.meta.edgelessAssetId : null
             if (typeof id !== 'string') { skipped++; continue }
+            if (shape.type === EDGELESS_PDF_PAGE_SHAPE_TYPE && sentPdfs.has(id)) continue
             const asset = await api.asset(id)
             onDropSent(await sendExistingAsset(asset, shape.type === 'image' ? 'image' : 'file'))
+            if (shape.type === EDGELESS_PDF_PAGE_SHAPE_TYPE) sentPdfs.add(id)
           }
           sent++
         } catch {
@@ -230,9 +262,34 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onDropSent }: C
     }
   }
 
-  return transferTarget && createPortal(
+  const closePdf = () => setPdfQueue(queue => queue.slice(1))
+  return <>
+    {commandTarget && createPortal(<>
+      <input ref={pdfPicker} type="file" accept=".pdf,application/pdf" hidden onChange={event => {
+        const file = event.currentTarget.files?.[0]
+        event.currentTarget.value = ''
+        if (!file || readonly) return
+        if (!isPdfFile(file) || file.size > maxAssetSize) {
+          addToast({ title: '请选择不超过 20 MiB 的 PDF 文件。', severity: 'error' })
+          return
+        }
+        const center = editor.getViewportPageBounds().center
+        setPdfQueue(queue => [...queue, { id: crypto.randomUUID(), file,
+          point: { x: center.x, y: center.y - 150 }, returnFocus: pdfTrigger.current }])
+      }} />
+      <button type="button" ref={pdfTrigger} className="button" disabled={readonly} onClick={() => pdfPicker.current?.click()}>
+        <FileUp size={15} aria-hidden="true" />导入 PDF
+      </button>
+    </>, commandTarget)}
+    {pdfQueue[0] && <PdfImportDialog key={pdfQueue[0].id} request={pdfQueue[0]} editor={editor} close={closePdf} completed={() => {
+      closePdf()
+      void client.invalidateQueries({ queryKey: assetsKey })
+      addToast({ title: 'PDF 页面已导入画布。', severity: 'success' })
+    }} />}
+    {transferTarget && createPortal(
     <button className="button" disabled={!hasSelection || sending} onClick={() => void sendSelection()}>
       <Send size={15} aria-hidden="true" />{sending ? '正在发送…' : '发送到中转站'}
     </button>, transferTarget,
-  )
+    )}
+  </>
 }

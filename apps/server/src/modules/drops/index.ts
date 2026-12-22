@@ -31,19 +31,20 @@ type SeqRoute = { Params: { seq: string } }
 const seqParam = z.coerce.number().int().positive()
 const auth = { onRequest: requireSession }
 
+export function hydrateDrop({ drop, asset }: { drop: typeof drops.$inferSelect, asset: typeof assets.$inferSelect | null }): DropWithAsset {
+  const { declaredSha256, ...fields } = drop
+  return { ...fields, asset, fileName: drop.fileName ?? asset?.originalName ?? null, fileSize: drop.fileSize ?? asset?.size ?? null }
+}
+
 export function registerDrops(app: FastifyInstance, sessions: SessionSockets) {
   const { db } = app
   const clients = new Set<WebSocket>()
   const tokens = new Map<string, Ticket>()
   const uploads = new WeakMap<FastifyRequest, Ticket>()
   const joined = () => db.select({ drop: drops, asset: assets }).from(drops).leftJoin(assets, eq(drops.assetId, assets.id))
-  function hydrate({ drop, asset }: { drop: typeof drops.$inferSelect, asset: typeof assets.$inferSelect | null }): DropWithAsset {
-    const { declaredSha256, ...fields } = drop
-    return { ...fields, asset, fileName: drop.fileName ?? asset?.originalName ?? null, fileSize: drop.fileSize ?? asset?.size ?? null }
-  }
   function read(seq: number) {
     const row = joined().where(eq(drops.seq, seq)).get()
-    if (row) return hydrate(row)
+    if (row) return hydrateDrop(row)
   }
   function index(seq: number) {
     const drop = read(seq)!
@@ -75,7 +76,7 @@ export function registerDrops(app: FastifyInstance, sessions: SessionSockets) {
   function assetUpdated(id: string) {
     if (!clients.size) return
     const rows = joined().where(and(eq(drops.assetId, id), isNull(drops.deletedAt))).all()
-    for (const row of rows) broadcast({ type: 'drop.upsert', drop: hydrate(row) })
+    for (const row of rows) broadcast({ type: 'drop.upsert', drop: hydrateDrop(row) })
   }
   function markFailed(seq: number) {
     const changed = db.update(drops).set({ status: 'failed' }).where(
@@ -114,9 +115,16 @@ export function registerDrops(app: FastifyInstance, sessions: SessionSockets) {
     const items = joined().where(and(
       isNull(drops.deletedAt), after === undefined ? undefined : gt(drops.seq, after),
       kind && eq(drops.kind, kind), pinned === undefined ? undefined : eq(drops.pinned, pinned),
-    )).orderBy(after === undefined ? desc(drops.seq) : asc(drops.seq)).limit(limit).all().map(hydrate)
+    )).orderBy(after === undefined ? desc(drops.seq) : asc(drops.seq)).limit(limit).all().map(hydrateDrop)
     const latestSeq = db.select({ seq: max(drops.seq) }).from(drops).get()?.seq ?? 0
     return { items, latestSeq }
+  })
+
+  app.get<SeqRoute>('/api/drops/:seq', auth, async (request, reply) => {
+    const current = read(seqParam.parse(request.params.seq))
+    if (!current || current.deletedAt !== null) return notFound(reply)
+    reply.header('Cache-Control', 'no-store')
+    return current
   })
 
   app.post('/api/drops/init', { ...auth, bodyLimit: 2 * 1024 * 1024 }, async (request, reply) => {
@@ -134,7 +142,7 @@ export function registerDrops(app: FastifyInstance, sessions: SessionSockets) {
           original.declaredSha256 !== (data.sha256 ?? null)) {
         return fail(reply, 409, 'IDEMPOTENCY_CONFLICT', 'Conflicting payload for clientId')
       }
-      const drop = hydrate(existing)
+      const drop = hydrateDrop(existing)
       const uploadToken = [...tokens].find(([, t]) =>
         t.seq === drop.seq && t.authSessionId === authSessionId && t.expiresAt > Date.now())?.[0] ?? null
       return { drop, deduplicated: !!drop.assetId, uploadToken } satisfies DropInitResponse
@@ -156,7 +164,7 @@ export function registerDrops(app: FastifyInstance, sessions: SessionSockets) {
         fileName: text ? null : data.fileName, fileSize: text ? null : data.size,
         declaredSha256: data.sha256,
       }).returning().get()
-      return ready ? index(row.seq) : hydrate({ drop: row, asset: null })
+      return ready ? index(row.seq) : hydrateDrop({ drop: row, asset: null })
     })()
     const uploadToken = ready ? null : generateToken()
     if (uploadToken) tokens.set(uploadToken, {

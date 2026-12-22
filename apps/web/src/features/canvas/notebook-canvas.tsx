@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Tldraw } from 'tldraw'
+import type { TldrawOptions } from 'tldraw'
 import 'tldraw/tldraw.css'
 import './file-shape.css'
 import './canvas-shapes.css'
@@ -15,8 +16,19 @@ import { CanvasCommands } from './canvas-commands'
 import type { CanvasTransferProps } from './canvas-transfer'
 import { shapeUtils, syncedShapeUtils } from './shape-utils'
 import { mindmapShapeVisibility } from './shapes/mindmap/mindmap-actions'
+import { isPdfFile } from './shapes/pdf/pdf-range'
 
 const assets = createEdgelessAssetStore()
+const options: Partial<TldrawOptions> = {
+  onClipboardPasteRaw(info) {
+    if (info.source !== 'native-event') return
+    const { editor, clipboardData, point } = info
+    const files = Array.from(clipboardData?.files ?? [])
+    if (!files.some(isPdfFile)) return
+    void editor.putExternalContent({ type: 'files', files, point })
+    return false
+  },
+}
 
 type CanvasProps = CanvasTransferProps & {
   notebookId: string
@@ -141,8 +153,8 @@ function CanvasSession({ notebookId, restoreGeneration, statusTarget, commandTar
       {store.status === 'synced-remote' ? (
         <div className="canvas-container">
           <Tldraw store={store} shapeUtils={shapeUtils} getShapeVisibility={mindmapShapeVisibility} licenseKey={import.meta.env.VITE_TLDRAW_LICENSE_KEY || undefined}
-            locale="zh-cn" maxAssetSize={maxAssetSize}>
-            <CanvasTransfer {...transfer} />
+            locale="zh-cn" maxAssetSize={maxAssetSize} options={options}>
+            <CanvasTransfer {...transfer} commandTarget={commandTarget} />
             <CanvasCommands target={commandTarget} title={title} />
           </Tldraw>
         </div>

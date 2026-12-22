@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { relative, resolve, sep } from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import { normalizeHostname } from '../../config/env.js'
@@ -32,7 +32,8 @@ export function isolateHosts(app: FastifyInstance) {
   })
 }
 
-const reserved = /^\/(api|ws|i)(\/|$)/
+const serverRoute = /^\/(api|ws|i)(\/|$)/
+const reserved = /^\/(api|ws|i|assets)(\/|$)/
 
 export async function registerWeb(app: FastifyInstance) {
   const root = app.env.WEB_DIST_DIR
@@ -50,7 +51,15 @@ export async function registerWeb(app: FastifyInstance) {
   if (hasWeb) {
     await app.register(fastifyStatic, {
       root,
-      allowedPath: path => !reserved.test(path),
+      allowedPath: path => !serverRoute.test(path),
+      setHeaders(reply, file) {
+        const path = relative(root, file).split(sep).join('/')
+        if (path === 'index.html' || path === 'sw.js' || path === 'manifest.webmanifest') {
+          reply.header('Cache-Control', 'no-cache')
+        } else if (/^assets\/(?:pdf-support-[^/]+\/|.*-[\w-]{6,}\.[^/]+$)/.test(path)) {
+          reply.header('Cache-Control', 'public, max-age=31536000, immutable')
+        }
+      },
     })
   }
 }

@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3'
 import type { RoomSnapshot } from '@tldraw/sync-core'
-import { EDGELESS_FILE_SHAPE_TYPE, EDGELESS_LINK_SHAPE_TYPE } from '@edgeless/shared'
+import { EDGELESS_FILE_SHAPE_TYPE, EDGELESS_LINK_SHAPE_TYPE, EDGELESS_PDF_PAGE_SHAPE_TYPE } from '@edgeless/shared'
 
 const assetUrl = /^(?:https?:\/\/[^/]+)?\/api\/assets\/([\w-]+)\/content(?:[?#]|$)/
 
@@ -28,6 +28,10 @@ export function documentAssetIds(snapshot?: RoomSnapshot) {
       const props = state.props
       if (state.type === EDGELESS_FILE_SHAPE_TYPE && typeof props?.assetId === 'string') ids.add(props.assetId)
       if (state.type === EDGELESS_LINK_SHAPE_TYPE && typeof props?.imageAssetId === 'string') ids.add(props.imageAssetId)
+      if (state.type === EDGELESS_PDF_PAGE_SHAPE_TYPE) {
+        if (typeof props?.pdfAssetId === 'string') ids.add(props.pdfAssetId)
+        if (typeof props?.pageAssetId === 'string') ids.add(props.pageAssetId)
+      }
     }
     // Rich text and native assets may also contain direct content URLs.
     const values: unknown[] = [state]

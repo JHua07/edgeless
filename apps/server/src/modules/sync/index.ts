@@ -6,7 +6,9 @@ import { createTLSchema, defaultShapeSchemas, type TLRecord } from '@tldraw/tlsc
 import { T } from '@tldraw/validate'
 import {
   EDGELESS_FILE_SHAPE_TYPE, EDGELESS_LINK_SHAPE_TYPE, EDGELESS_MARKDOWN_SHAPE_TYPE, EDGELESS_MINDMAP_SHAPE_TYPE,
+  EDGELESS_PDF_PAGE_SHAPE_TYPE, EDGELESS_TABLE_SHAPE_TYPE, EDGELESS_TABLE_LIMITS,
   type EdgelessFileShapeProps, type EdgelessLinkShapeProps, type EdgelessMarkdownShapeProps, type EdgelessMindmapShapeProps,
+  type EdgelessPdfPageShapeProps, type EdgelessTableShapeProps,
 } from '@edgeless/shared'
 import { z } from 'zod'
 import type { AppOptions } from '../../app.js'
@@ -42,12 +44,66 @@ export function createCanvasSchema() {
     w: T.number, h: T.number, url: T.string, title: T.string, description: T.string, siteName: T.string,
     imageAssetId: T.string.nullable(), faviconUrl: T.string, status: T.literalEnum('loading', 'ready', 'fallback'),
   } satisfies Validators<EdgelessLinkShapeProps>
-  return createTLSchema({ shapes: {
+  const dimension = T.number.refine(value => {
+    if (value <= 0) throw new T.ValidationError('Expected a positive dimension')
+    return value
+  })
+  const pageIndex = T.number.refine(value => {
+    if (!Number.isSafeInteger(value) || value < 1) throw new T.ValidationError('Expected a positive page number')
+    return value
+  })
+  const pdfPage = {
+    w: dimension, h: dimension, pdfAssetId: T.string, pageAssetId: T.string,
+    pageNumber: pageIndex, pageCount: pageIndex, fileName: T.string, groupId: T.string,
+  } satisfies Validators<EdgelessPdfPageShapeProps>
+  const limits = EDGELESS_TABLE_LIMITS
+  const cell = T.string.check(value => {
+    if (value.length > limits.maxCellLength) throw new T.ValidationError('Table cell too long')
+  })
+  const table = {
+    w: dimension, h: dimension, title: T.string,
+    columns: T.arrayOf(T.object({ id: T.string, width: T.number })).check(columns => {
+      if (!columns.length || columns.length > limits.maxColumns) throw new T.ValidationError('Invalid column count')
+      const ids = new Set<string>()
+      for (const { id, width } of columns) {
+        if (!id.trim() || ids.has(id)) throw new T.ValidationError('Expected unique non-empty column IDs')
+        if (width < limits.minColumnWidth || width > limits.maxColumnWidth) throw new T.ValidationError('Invalid column width')
+        ids.add(id)
+      }
+    }),
+    rows: T.arrayOf(T.arrayOf(cell)).check(rows => {
+      if (!rows.length || rows.length > limits.maxRows) throw new T.ValidationError('Invalid row count')
+      if (rows.some(row => row.length > limits.maxColumns)) throw new T.ValidationError('Too many cells in row')
+    }),
+  } satisfies Validators<EdgelessTableShapeProps>
+  const schema = createTLSchema({ shapes: {
     ...defaultShapeSchemas, [EDGELESS_FILE_SHAPE_TYPE]: { props },
     [EDGELESS_MINDMAP_SHAPE_TYPE]: { props: mindmap },
     [EDGELESS_MARKDOWN_SHAPE_TYPE]: { props: markdown },
     [EDGELESS_LINK_SHAPE_TYPE]: { props: link },
+    [EDGELESS_PDF_PAGE_SHAPE_TYPE]: { props: pdfPage },
+    [EDGELESS_TABLE_SHAPE_TYPE]: { props: table },
   } })
+  // createTLSchema only accepts individual prop validators. Sync writes and
+  // snapshot loads both call RecordType.validate with the complete shape.
+  const shapeType = schema.types.shape
+  const validate = shapeType.validate.bind(shapeType)
+  shapeType.validate = (record, before) => {
+    const shape = validate(record, before)
+    if (shape.typeName !== 'shape') return shape
+    const { type, props }: { type: string, props: unknown } = shape
+    if (type === EDGELESS_PDF_PAGE_SHAPE_TYPE) {
+      const { pageNumber, pageCount } = props as EdgelessPdfPageShapeProps
+      if (pageNumber > pageCount) throw new T.ValidationError('Page number exceeds page count')
+    } else if (type === EDGELESS_TABLE_SHAPE_TYPE) {
+      const { title, rows } = props as EdgelessTableShapeProps
+      let length = title.length
+      for (const row of rows) for (const cell of row) length += cell.length
+      if (length > limits.maxTextLength) throw new T.ValidationError('Table text too long')
+    }
+    return shape
+  }
+  return schema
 }
 
 export class NotebookSyncManager {

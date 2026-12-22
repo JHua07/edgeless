@@ -418,3 +418,70 @@ body { margin: 0; }
 .backup-stats { width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .backup-actions { display: flex; flex-wrap: wrap; gap: 7px; }
 .backup-actions a { text-decoration: none; }
+.workspace-search { flex: 0 0 auto; }
+.workspace-search kbd { color: var(--muted, #58636d); font-size: .75rem; white-space: nowrap; }
+.workspace-search svg { flex-shrink: 0; }
+.sidebar .workspace-search { justify-content: flex-start; }
+.search-palette { display: grid; gap: 12px; min-height: 0; }
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid #d9e0e7;
+  border-radius: 8px;
+}
+.search-field:focus-within { outline: 2px solid #5485af; outline-offset: 2px; }
+.search-field > input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font: inherit;
+}
+.search-results { max-height: min(54vh, 460px); overflow: auto; overscroll-behavior: contain; }
+.search-results h3 { margin: 10px 0 4px; font-size: .82rem; }
+.search-results ul { display: grid; gap: 3px; list-style: none; margin: 0; padding: 0; }
+.search-hit {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 9px;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: 7px;
+  color: inherit;
+  background: transparent;
+  text-align: start;
+}
+.search-hit:is(:hover, :focus-visible) { background: #eef3f7; }
+.search-hit-copy { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.search-hit-copy time { font-size: .75rem; }
+.drop-card[data-search-hit=true] { outline: 2px solid #5485af; outline-offset: -2px; background: #eef5fc; }
+.share-status {
+  position: fixed;
+  z-index: 1200;
+  right: 14px;
+  bottom: 68px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 28px);
+  padding: 6px 10px;
+  border: 1px solid #d9e0e7;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 4px 18px #1f3b5626;
+}
+.share-status[role=alert] { color: #992f35; }
+.share-review { display: grid; gap: 12px; margin: 12px 0; }
+.share-review-entry { padding: 12px; border: 1px solid #d9e0e7; border-radius: 8px; overflow-wrap: anywhere; }
+.share-review-items { display: grid; gap: 8px; padding: 0; list-style: none; }
+.share-review-items:not(:empty) { margin-bottom: 12px; }
+.share-review-text { max-height: 12rem; overflow: auto; white-space: pre-wrap; }
+@media (width < 768px) {
+  .workspace-search kbd { display: none; }
+}

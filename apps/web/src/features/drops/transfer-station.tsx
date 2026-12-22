@@ -2,16 +2,16 @@ import type { Asset, DropWithAsset } from '@edgeless/shared'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { ArrowUpRight, Download, Move, Pin, Send, Upload } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ClipboardEvent, FormEvent } from 'react'
 import { api, publicAssetUrl } from '../../api'
 import { assetMarkdown, fileIcon, formatBytes, formatTime, maxAssetSize } from '../../lib/files'
-import { sha256 } from '../../lib/hash'
 import { MediaPreview } from '../../lib/media-preview'
 import { assetsKey, refreshDropAssets, usePublicImageOrigin } from '../gallery/asset-queries'
-import { initDeviceDrop } from './drop-actions'
+import { initDeviceDrop, sendDropFile } from './drop-actions'
 import type { InsertCanvasDrop } from './drop-actions'
-import { dropDragType, dropFiltersKey } from './drop-state'
+import { dropDragType, dropFiltersKey, focusedDropKey } from './drop-state'
+import type { FocusedDropState } from './drop-state'
 import type { useDropsSync } from './use-drops-sync'
 
 const filters = [
@@ -42,9 +42,12 @@ function enqueueUpload(client: QueryClient, upload: () => Promise<boolean>) {
   })
 }
 
-export function TransferStation({ sync, insertOnCanvas }: {
+export type FocusedDrop = { seq: number; requestId: number }
+
+export function TransferStation({ sync, insertOnCanvas, focusDrop }: {
   sync: ReturnType<typeof useDropsSync>
   insertOnCanvas?: InsertCanvasDrop | null
+  focusDrop?: FocusedDrop | null
 }) {
   const client = useQueryClient()
   const [filter, setFilter] = useState<(typeof filters)[number][0]>('all')
@@ -55,6 +58,14 @@ export function TransferStation({ sync, insertOnCanvas }: {
   const [dragging, setDragging] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
   const textInput = useRef<HTMLTextAreaElement>(null)
+  const highlighted = useRef<HTMLLIElement>(null)
+  const [dismissedFocus, setDismissedFocus] = useState<number>()
+  const activeFocus = focusDrop?.requestId === dismissedFocus ? null : focusDrop
+  const { data: focused } = useQuery<FocusedDropState>({ queryKey: focusedDropKey, enabled: false })
+  const target = activeFocus?.seq === focused?.seq ? focused?.drop : null
+  useEffect(() => {
+    if (activeFocus) setFilter('all')
+  }, [activeFocus])
   const origin = usePublicImageOrigin()
   const filtered = useQuery({
     queryKey: [...dropFiltersKey, filter],
@@ -66,8 +77,13 @@ export function TransferStation({ sync, insertOnCanvas }: {
   const { data: progress = initialProgress } = useQuery({
     queryKey: progressKey, queryFn: () => initialProgress, enabled: false,
   })
-  const items = filter === 'all' ? sync.items
+  const visible = filter === 'all' ? sync.items
     : (filtered.data?.items ?? []).filter(drop => !sync.deletedSeqs?.includes(drop.seq))
+  const items = target && filter === 'all' && !visible.some(drop => drop.seq === target.seq) ? [target, ...visible] : visible
+  const targetSeq = target?.seq
+  useEffect(() => {
+    if (targetSeq !== undefined && filter === 'all') highlighted.current?.scrollIntoView({ block: 'nearest' })
+  }, [activeFocus, filter, targetSeq])
   const textTooLong = draft.length > maxTextLength
 
   const report = (message: string, error = false) => setFeedback({ message, error })
@@ -101,23 +117,12 @@ export function TransferStation({ sync, insertOnCanvas }: {
   async function uploadFile(file: File) {
     let seq: number | undefined
     try {
-      const hash = await sha256(file)
-      const { drop, deduplicated, uploadToken } = await initDeviceDrop({
-        kind: file.type.startsWith('image/') ? 'image' : 'file',
-        fileName: file.name, size: file.size, sha256: hash ?? undefined,
+      return await sendDropFile(file, upsert, (uploadSeq, percent) => {
+        seq = uploadSeq
+        setProgress(uploadSeq, percent)
       })
-      upsert(drop)
-      if (!deduplicated && uploadToken) {
-        seq = drop.seq
-        const uploadSeq = seq
-        upsert(await api.uploadDropFile(uploadToken, file, percent => setProgress(uploadSeq, percent)))
-      }
-      void client.invalidateQueries({ queryKey: assetsKey })
-      return true
-    } catch {
-      if (seq !== undefined) await api.failDrop(seq).then(upsert).catch(() => {})
-      return false
     } finally {
+      void client.invalidateQueries({ queryKey: assetsKey })
       if (seq !== undefined) setProgress(seq, null)
     }
   }
@@ -213,7 +218,10 @@ export function TransferStation({ sync, insertOnCanvas }: {
       </div>
       <div className="chip-list" aria-label="筛选中转站">
         {filters.map(([id, title]) => <button key={id} className="badge" aria-pressed={filter === id}
-          onClick={() => setFilter(id)}>{title}</button>)}
+          onClick={() => {
+            setFilter(id)
+            setDismissedFocus(focusDrop?.requestId)
+          }}>{title}</button>)}
       </div>
       {sync.connection === 'offline' && <p className="muted" role="status">实时连接已断开，正在重连…</p>}
       {feedback && <p className={feedback.error ? 'error' : 'copy-message'} role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
@@ -226,6 +234,7 @@ export function TransferStation({ sync, insertOnCanvas }: {
         && <p className="muted">暂无符合条件的内容。</p>}
       <ul className="drop-list">
         {items.map(drop => <DropCard key={drop.seq} drop={drop} progress={progress[drop.seq]} origin={origin.data}
+          highlightRef={drop.seq === target?.seq ? highlighted : undefined}
           onCopy={value => void copy(value)} onPreview={setPreview} onPublic={asset => void makePublic(asset)}
           onPin={async () => {
             try { upsert(await api.updateDrop(drop.seq, { pinned: !drop.pinned })) }
@@ -245,8 +254,9 @@ export function TransferStation({ sync, insertOnCanvas }: {
   )
 }
 
-function DropCard({ drop, progress, origin, onCopy, onPreview, onPublic, onPin, onDelete, onInsert }: {
+function DropCard({ drop, progress, origin, onCopy, onPreview, onPublic, onPin, onDelete, onInsert, highlightRef }: {
   drop: DropWithAsset; progress?: number; origin?: string | null
+  highlightRef?: React.Ref<HTMLLIElement>
   onCopy: (value: string) => void; onPreview: (asset: Asset) => void; onPublic: (asset: Asset) => void
   onPin: () => Promise<void>; onDelete: () => Promise<void>; onInsert?: () => void
 }) {
@@ -263,7 +273,7 @@ function DropCard({ drop, progress, origin, onCopy, onPreview, onPublic, onPin, 
     try { await action() } finally { setBusy(false) }
   }
   return (
-    <li className="drop-card" draggable={canInsert} onDragStart={event => {
+    <li className="drop-card" ref={highlightRef} data-search-hit={highlightRef ? true : undefined} draggable={canInsert} onDragStart={event => {
       if (!canInsert) return
       event.dataTransfer.setData(dropDragType, String(drop.seq))
       event.dataTransfer.effectAllowed = 'copy'

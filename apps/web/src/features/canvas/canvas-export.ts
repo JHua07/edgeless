@@ -21,14 +21,19 @@ export async function exportCanvas(editor: Editor, title: string, format: Canvas
     download = new Blob([new Uint8Array(await pdf.save())], { type: 'application/pdf' })
   }
 
-  const url = URL.createObjectURL(download)
+  downloadCanvasFile(download, title, format)
+  return true
+}
+
+export function downloadCanvasFile(blob: Blob, title: string, extension: string, suffix = '') {
+  const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url
   const stem = title.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
   const reserved = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]) *(?:\.|$)/i.test(stem)
   const safeStem = Array.from(reserved ? '_' + stem : stem)
-    .slice(0, 99 - format.length).join('').replace(/[. ]+$/g, '')
-  anchor.download = `${safeStem || '笔记本'}.${format}`
+    .slice(0, 99 - extension.length - suffix.length).join('').replace(/[. ]+$/g, '')
+  anchor.download = `${safeStem || '笔记本'}${suffix}.${extension}`
   document.body.append(anchor)
   try {
     anchor.click()
@@ -36,5 +41,4 @@ export async function exportCanvas(editor: Editor, title: string, format: Canvas
     anchor.remove()
     window.setTimeout(() => URL.revokeObjectURL(url), 30_000)
   }
-  return true
 }

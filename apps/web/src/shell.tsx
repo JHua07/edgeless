@@ -1,19 +1,25 @@
 import type { DropWithAsset, NotebookListQuery, SessionInfo } from '@edgeless/shared'
 import { QueryClient, QueryClientProvider, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  BookOpen, Images, Inbox, Layers2, PanelLeft, Settings2, X,
+  BookOpen, Images, Inbox, Layers2, PanelLeft, Search, Settings2, X,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import { api } from './api'
 import type { InsertCanvasDrop } from './features/drops/drop-actions'
+import { dropsKey, focusedDropKey } from './features/drops/drop-state'
+import type { DropsState, FocusedDropState } from './features/drops/drop-state'
 import { TransferStation } from './features/drops/transfer-station'
+import type { FocusedDrop } from './features/drops/transfer-station'
 import { useDropsSync } from './features/drops/use-drops-sync'
 import { Gallery } from './features/gallery/gallery'
+import { assetsKey } from './features/gallery/asset-queries'
 import { NotebookEditor } from './features/notebooks/notebook-editor'
 import { NotebookList } from './features/notebooks/notebook-list'
 import { NotebookNavigation, notebookSections } from './features/notebooks/notebook-navigation'
 import { useFolders, useNotebookCache, useNotebookList } from './features/notebooks/queries'
+import { ShareTargetInbox } from './features/pwa/share-target-inbox'
+import { SearchDialog } from './features/search/search-dialog'
 import { Settings, tokensKey } from './settings'
 import { TokenDialog } from './token-dialog'
 
@@ -25,12 +31,14 @@ const useLayout = create<{
   drawerOpen: boolean
   toggleSidebar: () => void
   toggleDrawer: () => void
+  openDrawer: () => void
   closeDrawer: () => void
 }>()(set => ({
   sidebarOpen: true,
   drawerOpen: false,
   toggleSidebar: () => set(state => ({ sidebarOpen: !state.sidebarOpen })),
   toggleDrawer: () => set(state => ({ drawerOpen: !state.drawerOpen })),
+  openDrawer: () => set({ drawerOpen: true }),
   closeDrawer: () => set({ drawerOpen: false }),
 }))
 
@@ -58,15 +66,24 @@ export function Shell(props: ShellProps) {
 function Workspace({ session, onSignOut }: ShellProps) {
   const client = useQueryClient()
   const mobile = useSyncExternalStore(subscribeMobile, isMobile)
-  const { sidebarOpen, drawerOpen, toggleSidebar, toggleDrawer, closeDrawer } = useLayout()
+  const { sidebarOpen, drawerOpen, toggleSidebar, toggleDrawer, openDrawer, closeDrawer } = useLayout()
   const [selected, setSelected] = useState<View | null>(null)
   const [filters, setFilters] = useState<NotebookListQuery>({ view: 'all' })
   const [notebookId, setNotebookId] = useState<string | null>(null)
   const [insertOnCanvas, setInsertOnCanvas] = useState<InsertCanvasDrop | null>(null)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [focusDrop, setFocusDrop] = useState<FocusedDrop | null>(null)
+  const searchReturn = useRef<HTMLElement>(null)
+  const canvasEditing = useRef<(() => boolean) | null>(null)
   const drops = useDropsSync()
   const { applyEvent } = drops
   const onInsertChange = useCallback((insert: InsertCanvasDrop | null) => setInsertOnCanvas(() => insert), [])
+  const onEditingCheckChange = useCallback((check: (() => boolean) | null) => { canvasEditing.current = check }, [])
   const onDropSent = useCallback((drop: DropWithAsset) => applyEvent({ type: 'drop.upsert', drop }), [applyEvent])
+  const onShareSent = useCallback((drop: DropWithAsset) => {
+    onDropSent(drop)
+    if (drop.asset) void client.invalidateQueries({ queryKey: assetsKey })
+  }, [client, onDropSent])
   const [createdToken, setCreatedToken] = useState<string | null>(null)
   const [creatingToken, setCreatingToken] = useState(false)
   const nameInput = useRef<HTMLInputElement>(null)
@@ -78,17 +95,36 @@ function Workspace({ session, onSignOut }: ShellProps) {
   }, [])
   const dismissDrawer = useCallback(() => {
     closeDrawer()
+    setFocusDrop(null)
     drawerToggleRef.current?.focus()
   }, [closeDrawer])
 
+  const openSearch = useCallback((target: HTMLElement | null) => {
+    searchReturn.current = target
+    setSearchOpen(true)
+  }, [])
+
   useEffect(() => {
-    if (!drawerOpen || (mobile && !notebookId)) return
+    function shortcut(event: KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'k') return
+      if (event.defaultPrevented || event.isComposing || event.repeat || searchOpen || canvasEditing.current?.()) return
+      const blocked = 'input, textarea, [contenteditable], [role="dialog"]'
+      if (document.activeElement?.closest(blocked) || (event.target instanceof Element && event.target.closest(blocked))) return
+      event.preventDefault()
+      openSearch(document.activeElement instanceof HTMLElement ? document.activeElement : null)
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  }, [openSearch, searchOpen])
+
+  useEffect(() => {
+    if (!drawerOpen || searchOpen || (mobile && !notebookId)) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) dismissDrawer()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [mobile, notebookId, drawerOpen, dismissDrawer])
+  }, [mobile, notebookId, drawerOpen, dismissDrawer, searchOpen])
   const view = selected === 'drop' && !mobile ? 'notebooks' : selected ?? (mobile ? 'drop' : 'notebooks')
   const showNotebooks = view === 'notebooks'
   const editorId = showNotebooks ? notebookId : null
@@ -120,6 +156,7 @@ function Workspace({ session, onSignOut }: ShellProps) {
   function selectView(next: View) {
     if (next === view || !confirmLeavingCanvas()) return
     if (mobile) setNotebookId(null)
+    setFocusDrop(null)
     setSelected(next)
   }
 
@@ -168,6 +205,9 @@ function Workspace({ session, onSignOut }: ShellProps) {
       <Inbox size={17} aria-hidden="true" />中转站
     </button>
   )
+  const searchButton = <button className="button workspace-search" type="button" onClick={event => openSearch(event.currentTarget)}>
+    <Search size={17} aria-hidden="true" />搜索 <kbd>{/Mac/i.test(navigator.platform) ? '⌘K' : 'Ctrl+K'}</kbd>
+  </button>
   const emptyMessage = filters.view === 'trash' ? '回收站为空。'
     : filters.view === 'pinned' ? '暂无符合条件的置顶笔记本。' : '暂无符合条件的笔记本。'
   const listFeedback = list.isPending ? <p className="muted" role="status">正在加载笔记本…</p>
@@ -178,6 +218,7 @@ function Workspace({ session, onSignOut }: ShellProps) {
       {!mobile && sidebarOpen && (
         <aside className="sidebar" id="workspace-sidebar">
           <div className="brand"><span className="brand-icon"><Layers2 size={18} aria-hidden="true" /></span>Edgeless</div>
+          {searchButton}
           {filtersNav}
           {showNotebooks && <section className="sidebar-notebooks" aria-label="笔记本列表">
             {listFeedback ?? <NotebookList notebooks={list.data ?? []} folders={folders} compact selected={editorId}
@@ -199,6 +240,7 @@ function Workspace({ session, onSignOut }: ShellProps) {
         {!editorId && <header className="topbar">
           {sidebarToggle}
           <h1>{title}{showNotebooks && filters.tag && <span className="badge active">#{filters.tag}</span>}</h1>
+          {searchButton}
           {mobile ? <button className="icon-button" aria-label="设置" aria-pressed={view === 'settings'} onClick={() => selectView('settings')}>
             <Settings2 size={21} aria-hidden="true" />
           </button> : drawerToggle}
@@ -206,21 +248,22 @@ function Workspace({ session, onSignOut }: ShellProps) {
         <div className="workspace-body">
           <main ref={mainPane} tabIndex={-1} className={`main-pane ${editorId ? 'editor-pane' : showNotebooks ? 'notebooks-pane'
             : view === 'settings' ? 'settings-pane' : ''}`}>
-            {editorId && <NotebookEditor key={editorId} id={editorId} folders={folders} leading={sidebarToggle} trailing={drawerToggle}
+            {editorId && <NotebookEditor key={editorId} id={editorId} folders={folders} leading={sidebarToggle}
+              trailing={<>{searchButton}{drawerToggle}</>}
               onBack={() => {
                 if (!confirmLeavingCanvas()) return
                 setNotebookId(null)
                 if (mobile) closeDrawer()
               }} onRemove={closeRemovedNotebook}
               confirmRemove={confirmRemove} onUnsyncedRiskChange={onUnsyncedRiskChange}
-              onInsertChange={onInsertChange} onDropSent={onDropSent} />}
+              onInsertChange={onInsertChange} onEditingCheckChange={onEditingCheckChange} onDropSent={onDropSent} />}
             {showNotebooks && !editorId && <>
               {(mobile || !sidebarOpen) && filtersNav}
               {listFeedback ?? <NotebookList notebooks={list.data ?? []} folders={folders} onOpen={openNotebook}
                 onRemove={closeRemovedNotebook} emptyMessage={emptyMessage} />}
             </>}
             {view === 'gallery' && <Gallery />}
-            {view === 'drop' && <TransferStation sync={drops} />}
+            {view === 'drop' && <TransferStation sync={drops} focusDrop={focusDrop} />}
             {view === 'settings' && (
               <Settings session={session} onSignOut={onSignOut} onCreateToken={createToken}
                 creatingToken={creatingToken} nameInput={nameInput} />
@@ -234,7 +277,7 @@ function Workspace({ session, onSignOut }: ShellProps) {
                   <X size={19} aria-hidden="true" />
                 </button>
               </header>
-              <TransferStation sync={drops} insertOnCanvas={editorId ? insertOnCanvas : null} />
+              <TransferStation sync={drops} insertOnCanvas={editorId ? insertOnCanvas : null} focusDrop={focusDrop} />
             </aside>
           )}
         </div>
@@ -252,6 +295,25 @@ function Workspace({ session, onSignOut }: ShellProps) {
         <TokenDialog token={createdToken} onClose={() => setCreatedToken(null)}
           restoreFocus={() => (nameInput.current ?? mainPane.current)?.focus()} />
       )}
+      {searchOpen && <SearchDialog close={() => setSearchOpen(false)} returnFocus={searchReturn.current}
+        onNotebook={({ notebook }) => notebook.id === editorId || openNotebook(notebook.id)}
+        onDrop={({ drop }) => {
+          if (mobile && view !== 'drop') {
+            if (!confirmLeavingCanvas()) return false
+            setNotebookId(null)
+            closeDrawer()
+            setSelected('drop')
+          } else if (!mobile) openDrawer()
+          const state = client.getQueryData<DropsState>(dropsKey)
+          client.setQueryData<FocusedDropState>(focusedDropKey, current => ({
+            seq: drop.seq,
+            drop: state?.deletedSeqs?.includes(drop.seq) ? null
+              : state?.items.find(item => item.seq === drop.seq) ?? (current?.seq === drop.seq ? current.drop : drop),
+          }))
+          setFocusDrop(current => ({ seq: drop.seq, requestId: (current?.requestId ?? 0) + 1 }))
+          return true
+        }} />}
+      <ShareTargetInbox onDropSent={onShareSent} />
     </div>
   )
 }

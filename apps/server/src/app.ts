@@ -17,6 +17,7 @@ import { registerDrops } from './modules/drops/index.js'
 import { registerBackup } from './modules/backup/index.js'
 import { registerSettings } from './modules/settings/index.js'
 import { registerNotebooks } from './modules/notebooks/index.js'
+import { registerSearch } from './modules/search/index.js'
 import { registerSync } from './modules/sync/index.js'
 import { registerUnfurl } from './modules/unfurl/index.js'
 import type { LookupOptions } from './modules/unfurl/ssrf.js'
@@ -39,6 +40,7 @@ export interface AppOptions extends LookupOptions {
   adminPasswordHash?: string
   renewalIntervalMs?: number
   persistDelayMs?: number
+  searchPersistIntervalMs?: number
   maxPersistIntervalMs?: number
   snapshotIntervalMs?: number
   maintenanceIntervalMs?: number
@@ -58,7 +60,7 @@ export async function buildApp(options: AppOptions = {}) {
         req: (req: FastifyRequest) => ({
           method: req.method, host: req.host, version: req.headers['accept-version']?.toString(),
           remoteAddress: req.ip, remotePort: req.socket?.remotePort,
-          url: req.url.replace(/(\/api\/drops\/upload\/).*/, '$1[redacted]'),
+          url: req.url.replace(/(\/api\/drops\/upload\/|\/api\/search\?).*/, '$1[redacted]'),
         }),
       },
     },
@@ -108,6 +110,7 @@ export async function buildApp(options: AppOptions = {}) {
     registerSettings(app)
     registerBackup(app, drops.prune, app.persistDirtyRooms, options.maintenanceIntervalMs)
     registerNotebooks(app, sync)
+    registerSearch(app, app.persistDirtyRooms, options.searchPersistIntervalMs)
     registerUnfurl(app, env.NODE_ENV === 'test' ? options : {})
     await registerWeb(app)
     return app

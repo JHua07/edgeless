@@ -3,8 +3,8 @@ import type { DropWsEvent } from '@edgeless/shared'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, isUnauthorized, notifyUnauthorized } from '../../api'
-import { dropFiltersKey, dropsKey, emptyDrops, mergeDropEvent, replaceDropSnapshot } from './drop-state'
-import type { DropsState } from './drop-state'
+import { dropFiltersKey, dropsKey, emptyDrops, focusedDropKey, mergeDropEvent, replaceDropSnapshot } from './drop-state'
+import type { DropsState, FocusedDropState } from './drop-state'
 
 const pageSize = 50
 
@@ -20,10 +20,13 @@ export function useDropsSync() {
   const pendingEvents = useRef<Map<number, DropWsEvent> | null>(null)
 
   const applyEvent = useCallback((event: DropWsEvent) => {
+    const seq = event.type === 'drop.upsert' ? event.drop.seq : event.seq
+    if (client.getQueryData<DropsState>(dropsKey)?.deletedSeqs?.includes(seq)) return
+    client.setQueryData<FocusedDropState>(focusedDropKey, state => state?.seq === seq ? {
+      seq, drop: event.type === 'drop.upsert' && event.drop.deletedAt === null ? event.drop : null,
+    } : state)
     client.setQueryData<DropsState>(dropsKey, state => {
       const merged = mergeDropEvent(state ?? emptyDrops, event)
-      if (merged === state) return state
-      const seq = event.type === 'drop.upsert' ? event.drop.seq : event.seq
       pendingEvents.current?.set(seq, event)
       return { ...merged, items: merged.items.slice(0, pageSize) }
     })

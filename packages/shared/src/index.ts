@@ -238,3 +238,37 @@ export type NotebookSnapshotList = z.infer<typeof notebookSnapshotListSchema>
 export type RestoreSnapshotResponse = z.infer<typeof restoreSnapshotResponseSchema>
 export type UnfurlRequest = z.infer<typeof unfurlRequestSchema>
 export type UnfurlResponse = z.infer<typeof unfurlResponseSchema>
+
+export const EDGELESS_PDF_PAGE_SHAPE_TYPE = 'edgeless-pdf-page' as const
+export type EdgelessPdfPageShapeProps = {
+  w: number, h: number, pdfAssetId: string, pageAssetId: string,
+  pageNumber: number, pageCount: number, fileName: string, groupId: string,
+}
+export const EDGELESS_TABLE_SHAPE_TYPE = 'edgeless-table' as const
+export const EDGELESS_TABLE_LIMITS = {
+  maxColumns: 20, maxRows: 50, minColumnWidth: 40, maxColumnWidth: 1000,
+  maxCellLength: 10_000, maxTextLength: 200_000,
+} as const
+export type EdgelessTableColumn = { id: string, width: number }
+export type EdgelessTableShapeProps = {
+  w: number, h: number, title: string, columns: EdgelessTableColumn[], rows: string[][],
+}
+
+export const searchScopeSchema = z.enum(['all', 'notebooks', 'drops'])
+export const searchQuerySchema = z.object({
+  q: z.string().trim().min(1).max(200),
+  scope: searchScopeSchema.default('all'),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+})
+export const searchNotebookHitSchema = z.object({
+  notebook: notebookSchema, snippet: z.string(), matchedIn: z.enum(['title', 'content', 'both']),
+})
+export const searchDropHitSchema = z.object({ drop: dropWithAssetSchema, snippet: z.string() })
+export const searchResponseSchema = z.object({
+  query: z.string(), notebooks: z.array(searchNotebookHitSchema), drops: z.array(searchDropHitSchema),
+})
+export type SearchScope = z.infer<typeof searchScopeSchema>
+export type SearchQuery = z.infer<typeof searchQuerySchema>
+export type SearchNotebookHit = z.infer<typeof searchNotebookHitSchema>
+export type SearchDropHit = z.infer<typeof searchDropHitSchema>
+export type SearchResponse = z.infer<typeof searchResponseSchema>

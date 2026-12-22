@@ -6,8 +6,19 @@ export const CanvasBackgroundMode = createContext<CanvasBackground>('plain')
 
 export function backgroundScreenStep(mode: Exclude<CanvasBackground, 'plain'>, zoom: number) {
   const baseStep = mode === 'lines' ? 32 : 24
-  const scale = 2 ** Math.round(Math.log2(1 / zoom))
-  return baseStep * scale * zoom
+  const z = Number.isFinite(zoom) && zoom > 0 ? Math.max(0.02, Math.min(32, zoom)) : 1
+  const scale = 2 ** Math.round(Math.log2(1 / z))
+  return baseStep * scale * z
+}
+
+export function backgroundPatternTransform(camera: { x: number; y: number; z: number }, tile: number, half: number) {
+  const { x, y, z } = camera
+  if (!Number.isFinite(tile) || tile <= 0 || !Number.isFinite(half)) return 'translate(0 0)'
+  const offset = (axis: number) => {
+    const scaled = axis * z
+    return z > 0 && Number.isFinite(z) && Number.isFinite(scaled) ? (scaled % tile) - half : 0
+  }
+  return `translate(${offset(x)} ${offset(y)})`
 }
 
 export function NotebookCanvasBackground() {
@@ -19,14 +30,14 @@ export function NotebookCanvasBackground() {
 
 function CanvasPattern({ mode }: { mode: Exclude<CanvasBackground, 'plain'> }) {
   const editor = useEditor()
-  const { x, y, z } = useValue('canvas background camera', () => editor.getCamera(), [editor])
+  const camera = useValue('canvas background camera', () => editor.getCamera(), [editor])
   const id = useUniqueSafeId('notebook-background')
   const majorId = useUniqueSafeId('notebook-background-major')
-  const step = backgroundScreenStep(mode, z)
+  const step = backgroundScreenStep(mode, camera.z)
   const half = step / 2
   const majorStep = step * 5
   // Reduce the translation modulo the tile size to keep SVG coordinates small on long pans.
-  const translate = (tile: number) => `translate(${(x * z) % tile - half} ${(y * z) % tile - half})`
+  const translate = (tile: number) => backgroundPatternTransform(camera, tile, half)
 
   return (
     <svg className="notebook-canvas-background" aria-hidden="true">

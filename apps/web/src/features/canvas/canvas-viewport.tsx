@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEffectEvent, useLayoutEffect, useRef } from 'react'
 import { useEditor } from 'tldraw'
 import type { Editor, TLPageId } from 'tldraw'
-import { api } from '../../api'
+import { api, HttpError } from '../../api'
 import { notebookKey } from '../notebooks/queries'
 
 const saveDelay = 1_200
@@ -29,17 +29,50 @@ function readViewport(editor: Editor): NotebookViewport {
   return { x, y, z, pageId: editor.getCurrentPageId() }
 }
 
-export function CanvasViewportSync({ notebookId, restoreGeneration, initialViewport }: {
+export function createViewportSaver(initial: NotebookViewport, write: (viewport: NotebookViewport, flush: boolean) => Promise<boolean>,
+  onStaleGeneration: () => void) {
+  let lastSaved = initial
+  let dirty: NotebookViewport | undefined
+  let inFlight: Promise<boolean> | undefined
+  let blocked = false
+  return (live: NotebookViewport, flush: boolean) => {
+    if (blocked) return
+    const changed = isValidViewport(live) && hasMeaningfulViewportChange(dirty ?? lastSaved, live)
+    if (changed) dirty = live
+    if (!dirty || (inFlight && !changed && !flush)) return
+    const submitted = dirty
+    const current = write(normalizeViewport(submitted), flush)
+    inFlight = current
+    void current.then(saved => {
+      if (inFlight !== current) return
+      inFlight = undefined
+      if (saved) {
+        lastSaved = submitted
+        dirty = undefined
+      }
+    }, error => {
+      if (error instanceof HttpError && (error.status === 409 || error.status === 401)) {
+        if (blocked) return
+        blocked = true
+        dirty = undefined
+        if (error.status === 409) onStaleGeneration()
+      }
+      if (inFlight === current) inFlight = undefined
+    })
+  }
+}
+
+export function CanvasViewportSync({ notebookId, restoreGeneration, initialViewport, initialViewportSeq }: {
   notebookId: string
   restoreGeneration: number
   initialViewport: NotebookViewport | null
+  initialViewportSeq: number
 }) {
   const editor = useEditor()
   const client = useQueryClient()
   const restoredEditor = useRef<Editor>(null)
-  const lastSaved = useRef(initialViewport)
-  const lastSent = useRef<NotebookViewport>(null)
   const getInitialViewport = useEffectEvent(() => initialViewport)
+  const getInitialSeq = useEffectEvent(() => initialViewportSeq)
 
   // CanvasSession remounts this editor when the notebook or restore generation changes.
   useLayoutEffect(() => {
@@ -51,35 +84,20 @@ export function CanvasViewportSync({ notebookId, restoreGeneration, initialViewp
         if (pageId && editor.getPage(pageId)?.typeName === 'page') editor.setCurrentPage(pageId)
         editor.setCamera({ x: viewport.x, y: viewport.y, z: viewport.z }, { immediate: true })
       }
-      // The editor may clamp the restored zoom or keep its default page if the saved page is gone.
-      lastSaved.current = readViewport(editor)
     }
 
     const key = notebookKey(notebookId)
     let observed = readViewport(editor)
     let timer: number | undefined
-
-    function save(flushImmediately: boolean) {
-      window.clearTimeout(timer)
-      const baseline = lastSent.current ?? lastSaved.current
-      const live = readViewport(editor)
-      const changed = baseline && isValidViewport(live) && hasMeaningfulViewportChange(baseline, live)
-      // A lifecycle flush also promotes an identical save that is queued behind a previous write.
-      const current = changed ? live : flushImmediately ? lastSent.current : null
-      if (!current) return
+    const saveViewport = createViewportSaver(observed, (viewport, flush) => {
       const cached = client.getQueryData<Notebook>(key)
-      if (cached && cached.restoreGeneration !== restoreGeneration) return
-
-      const viewport = normalizeViewport(current)
-      const submitted = { ...current }
-      lastSent.current = submitted
-      const write = api.updateNotebookViewport(notebookId, viewport, restoreGeneration, flushImmediately)
-      if (changed && cached) client.setQueryData<Notebook>(key, { ...cached, viewport })
-      void write.then(saved => {
-        if (lastSent.current !== submitted) return
-        lastSent.current = null
-        if (saved) lastSaved.current = current
-      })
+      if (cached && cached.restoreGeneration !== restoreGeneration) return Promise.reject(new HttpError(409))
+      return api.updateNotebookViewport(notebookId, viewport, restoreGeneration, flush,
+        Math.max(getInitialSeq(), cached?.viewportSeq ?? 0))
+    }, () => { void client.invalidateQueries({ queryKey: key, exact: true }) })
+    function save(flush: boolean) {
+      window.clearTimeout(timer)
+      saveViewport(readViewport(editor), flush)
     }
 
     const unlisten = editor.store.listen(() => {

@@ -30,7 +30,7 @@ export function TokenDialog({ token, onClose, restoreFocus }: {
           event.preventDefault()
           restoreFocus()
         }}>
-          <Dialog.Title>图床令牌已创建</Dialog.Title>
+          <Dialog.Title>API 令牌已创建</Dialog.Title>
           <Dialog.Description>请立即复制并妥善保管。关闭此窗口后，令牌将无法再次查看。</Dialog.Description>
           <Dialog.Close asChild><button className="icon-button dialog-close" aria-label="关闭"><X size={19} aria-hidden="true" /></button></Dialog.Close>
           <div className="token-form">

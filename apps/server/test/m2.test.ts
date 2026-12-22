@@ -104,7 +104,9 @@ const event = (socket: WebSocket) => message(socket).then(value => dropWsEventSc
 
 it('upgrades a version 2 database with drops and preserves its sequence and content', () => {
   const sql = app.db.$client
-  sql.exec("DROP TABLE snapshot_asset_refs; ALTER TABLE notebooks DROP COLUMN restore_generation; " +
+  sql.exec("DROP TABLE token_drop_idempotency; DROP TABLE pending_blob_deletions; " +
+    "ALTER TABLE assets DROP COLUMN last_claimed_at; ALTER TABLE notebooks DROP COLUMN viewport_seq; " +
+    "DROP TABLE snapshot_asset_refs; ALTER TABLE notebooks DROP COLUMN restore_generation; " +
     "ALTER TABLE notebooks DROP COLUMN canvas_background; ALTER TABLE notebooks DROP COLUMN viewport_json; " +
     "ALTER TABLE drops DROP COLUMN file_size; ALTER TABLE drops DROP COLUMN file_name; " +
     "ALTER TABLE assets DROP COLUMN visibility_changed_at; ALTER TABLE drops DROP COLUMN declared_sha256; " +
@@ -324,8 +326,8 @@ it('syncs a file card across a room and persists its content, reference and sear
   expect(JSON.parse(saved.toString()).documents).toContainEqual(expect.objectContaining({ state: shape }))
 })
 
-async function bearer() {
-  const { token } = (await api('POST', '/api/tokens', { name: 'desktop', scope: 'upload:public' })).json()
+async function bearer(scope = 'upload:public') {
+  const { token } = (await api('POST', '/api/tokens', { name: 'desktop', scope })).json()
   return { host, authorization: 'Bearer ' + token }
 }
 function publicGet(publicUrl: string, referer?: string) {
@@ -644,7 +646,7 @@ it('accepts Bearer token text and file drops via /api/v1/drops for iOS Shortcuts
   expect((await app.inject({
     method: 'POST', url: '/api/v1/drops', headers: { host }, payload: { text: 'unauth' },
   })).statusCode).toBe(401)
-  const tokenAuth = await bearer()
+  const tokenAuth = await bearer('drops:write')
   const socket = await connect(await listen() + '/ws/drops')
   const firstEvent = event(socket)
   const textRes = await app.inject({
@@ -654,14 +656,14 @@ it('accepts Bearer token text and file drops via /api/v1/drops for iOS Shortcuts
   })
   expect(textRes.statusCode, textRes.body).toBe(201)
   const textDrop = textRes.json()
-  expect(textDrop).toMatchObject({ kind: 'text', status: 'ready', textContent: '来自 iOS 快捷指令的文本', deviceLabel: 'iPhone 快捷指令' })
-  expect(await firstEvent).toMatchObject({ type: 'drop.upsert', drop: { seq: textDrop.seq } })
+  expect(textDrop).toMatchObject({ kind: 'text', status: 'ready', deduplicated: false })
+  expect(await firstEvent).toMatchObject({ type: 'drop.upsert', drop: { seq: textDrop.seq, textContent: '来自 iOS 快捷指令的文本', deviceLabel: 'iPhone 快捷指令' } })
 
   const secondEvent = event(socket)
   const imageRes = await multipart(await png(), '/api/v1/drops', tokenAuth)
   expect(imageRes.statusCode, imageRes.body).toBe(201)
   const imageDrop = imageRes.json()
-  expect(imageDrop).toMatchObject({ kind: 'image', status: 'ready', asset: { visibility: 'private' } })
-  expect(await secondEvent).toMatchObject({ type: 'drop.upsert', drop: { seq: imageDrop.seq } })
+  expect(imageDrop).toMatchObject({ kind: 'image', status: 'ready', fileName: 'test.png' })
+  expect(await secondEvent).toMatchObject({ type: 'drop.upsert', drop: { seq: imageDrop.seq, asset: { visibility: 'private' } } })
   socket.close()
 })

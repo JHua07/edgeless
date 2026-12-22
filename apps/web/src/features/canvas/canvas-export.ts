@@ -1,4 +1,5 @@
 import type { Editor } from 'tldraw'
+import { isAndroidNativeBridgeAvailable, nativeChunkSize, requestAndroid } from '../../lib/android-native'
 
 export type CanvasExportFormat = 'png' | 'svg' | 'pdf'
 export type CanvasExport = (format: CanvasExportFormat) => Promise<boolean>
@@ -22,27 +23,41 @@ export async function exportCanvas(editor: Editor, title: string, format: Canvas
     download = new Blob([new Uint8Array(await pdf.save())], { type: 'application/pdf' })
   }
 
-  downloadCanvasFile(download, title, format)
+  await downloadCanvasFile(download, title, format)
   return true
 }
 
-export function downloadCanvasFile(blob: Blob, title: string, extension: string, suffix = '') {
-  const stem = title.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+export async function downloadCanvasFile(blob: Blob, title: string, extension: string, suffix = ''): Promise<void> {
+  const basename = title.split(/[/\\]/).pop() ?? ''
+  const stem = basename.trim().replace(/[<>:"|?*\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '_')
   const reserved = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]) *(?:\.|$)/i.test(stem)
   const safeStem = Array.from(reserved ? '_' + stem : stem)
     .slice(0, 99 - extension.length - suffix.length).join('').replace(/[. ]+$/g, '')
   const fileName = `${safeStem || '笔记本'}${suffix}.${extension}`
 
-  const saveNative = window.EdgelessAndroid?.saveBase64File
-  if (saveNative) {
-    void blob.arrayBuffer().then(buffer => {
-      const bytes = new Uint8Array(buffer)
-      let binary = ''
-      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
+  if (isAndroidNativeBridgeAvailable()) {
+    let exportId: string | undefined
+    try {
+      const started = await requestAndroid<{ exportId: string }>('beginExport', {
+        fileName, mimeType: blob.type || 'application/octet-stream', totalSize: blob.size,
+      })
+      if (typeof started?.exportId !== 'string' || !started.exportId) throw new Error('无法开始导出。')
+      exportId = started.exportId
+      for (let offset = 0; offset < blob.size; offset += nativeChunkSize) {
+        const bytes = new Uint8Array(await blob.slice(offset, offset + nativeChunkSize).arrayBuffer())
+        let binary = ''
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+          binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+        }
+        const result = await requestAndroid<{ written: number }>('writeExportChunk', { exportId, chunkBase64: btoa(binary) })
+        if (result?.written !== offset + bytes.length) throw new Error('导出数据写入不完整。')
       }
-      saveNative(fileName, blob.type || 'application/octet-stream', btoa(binary))
-    })
+      const result = await requestAndroid<{ savedName: string }>('finishExport', { exportId })
+      if (typeof result?.savedName !== 'string' || !result.savedName) throw new Error('无法确认导出完成。')
+    } catch (error) {
+      if (exportId) await requestAndroid('abortExport', { exportId }).catch(() => {})
+      throw error
+    }
     return
   }
 

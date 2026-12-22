@@ -2,7 +2,7 @@
   "name": "@edgeless/ios",
   "version": "1.0.0",
   "private": true,
-  "type": "module",
+  "type": "commonjs",
   "scripts": {
     "prepare:ios": "node scripts/prepare-ios.mjs",
     "sync": "cap sync ios",

@@ -1,457 +1,391 @@
 package app.edgeless.notes;
 
 import android.app.DownloadManager;
-import android.content.ContentResolver;
-import android.content.ContentValues;
 import android.content.Intent;
-import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
-import android.provider.MediaStore;
-import android.provider.OpenableColumns;
-import android.util.Base64;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
 import android.webkit.CookieManager;
-import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
 import android.webkit.WebView;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.webkit.JavaScriptReplyProxy;
+import androidx.webkit.WebMessageCompat;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
 
-import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.util.ArrayList;
-import java.util.LinkedList;
+import java.util.Collections;
 import java.util.List;
-import java.util.Map;
-import java.util.Queue;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MainActivity extends BridgeActivity {
-    private static final long MAX_FILE_BYTES = 20L * 1024L * 1024L;
-    private static final long MAX_TOTAL_BYTES = 50L * 1024L * 1024L;
-    private static final int MAX_SHARE_FILES = 10;
+    private static final String TAG = "EdgelessNative";
+    private static final String EXTRA_HANDLED = "app.edgeless.notes.SHARE_HANDLED";
+    private static final String BRIDGE_NAME = "edgelessNative";
+    private static final int BACK_TIMEOUT_MS = 180;
+    private static final int MAX_REQUEST_CHARS = 1_410_000;
 
-    private final Queue<String> pendingShares = new LinkedList<>();
-    private final Map<String, File> sharedFiles = new ConcurrentHashMap<>();
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
-    private boolean bridgeAttached = false;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private ShareLedger shares;
+    private ExportSessions exports;
+    private volatile JavaScriptReplyProxy activeReplyProxy;
+    private volatile boolean destroyed;
+    private boolean listenerAttached;
+    private OnBackPressedCallback backCallback;
+    private String pendingBackId;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        shares = new ShareLedger(this);
+        exports = new ExportSessions(this);
+        ioExecutor.execute(() -> {
+            try {
+                shares.prune();
+            } catch (Exception e) {
+                Log.w(TAG, "Could not load and prune the share ledger.");
+            }
+        });
         super.onCreate(savedInstanceState);
         configureSystemBars();
         configureBackNavigation();
-        attachWebBridge();
-        handleIncomingIntent(getIntent());
+    }
+
+    @Override
+    protected void load() {
+        // Register before Capacitor starts the first navigation so the initial document gets the object.
+        WebView webView = findViewById(com.getcapacitor.android.R.id.webview);
+        if (webView != null) {
+            if (!BuildConfig.APP_ORIGIN.isEmpty()
+                    && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                WebViewCompat.addWebMessageListener(
+                        webView, BRIDGE_NAME, Collections.singleton(BuildConfig.APP_ORIGIN), this::onPostMessage);
+                listenerAttached = true;
+                bridgeBuilder.addWebViewListener(new WebViewListener() {
+                    @Override
+                    public void onPageStarted(WebView view) {
+                        activeReplyProxy = null;
+                        pendingBackId = null;
+                    }
+                });
+            }
+            webView.setDownloadListener(this::enqueueHttpDownload);
+        }
+        super.load();
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
+        if (intent == null || intent.getBooleanExtra(EXTRA_HANDLED, false)) return;
         super.onNewIntent(intent);
         setIntent(intent);
-        handleIncomingIntent(intent);
-    }
-
-    @Override
-    public void onStart() {
-        super.onStart();
-        attachWebBridge();
-    }
-
-    @Override
-    public void onDestroy() {
-        ioExecutor.shutdownNow();
-        clearShareCache();
-        super.onDestroy();
-    }
-
-    private void configureSystemBars() {
-        WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
-        WindowInsetsControllerCompat controller =
-                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
-        if (controller != null) {
-            controller.setAppearanceLightStatusBars(true);
-            controller.setAppearanceLightNavigationBars(true);
-        }
-        if (getBridge() != null && getBridge().getWebView() != null) {
-            WebView webView = getBridge().getWebView();
-            ViewCompat.setOnApplyWindowInsetsListener(webView, (view, insets) -> {
-                androidx.core.graphics.Insets bars = insets.getInsets(
-                        WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.ime()
-                );
-                view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-                return WindowInsetsCompat.CONSUMED;
-            });
-        }
-    }
-
-    private void configureBackNavigation() {
-        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
-            @Override
-            public void handleOnBackPressed() {
-                WebView webView = getBridge() != null ? getBridge().getWebView() : null;
-                if (webView != null && webView.canGoBack()) {
-                    webView.goBack();
-                } else {
-                    setEnabled(false);
-                    getOnBackPressedDispatcher().onBackPressed();
-                    setEnabled(true);
-                }
-            }
-        });
-    }
-
-    private void attachWebBridge() {
-        if (bridgeAttached || getBridge() == null || getBridge().getWebView() == null) {
-            return;
-        }
-        bridgeAttached = true;
-        WebView webView = getBridge().getWebView();
-        webView.addJavascriptInterface(new EdgelessNativeBridge(), "EdgelessAndroid");
-        webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
-            if (url == null || url.startsWith("blob:") || url.startsWith("data:")) {
-                return;
-            }
-            enqueueHttpDownload(url, userAgent, contentDisposition, mimeType);
-        });
-    }
-
-    private void enqueueHttpDownload(String url, String userAgent, String contentDisposition, String mimeType) {
-        try {
-            DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
-            String fileName = sanitizeFileName(URLUtil.guessFileName(url, contentDisposition, mimeType));
-            String cookies = CookieManager.getInstance().getCookie(url);
-            if (cookies != null && !cookies.isEmpty()) {
-                request.addRequestHeader("Cookie", cookies);
-            }
-            if (userAgent != null && !userAgent.isEmpty()) {
-                request.addRequestHeader("User-Agent", userAgent);
-            }
-            if (mimeType != null && !mimeType.isEmpty()) {
-                request.setMimeType(mimeType);
-            }
-            request.setTitle(fileName);
-            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Edgeless/" + fileName);
-            DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
-            if (dm != null) {
-                dm.enqueue(request);
-                showToast("正在下载到 下载/Edgeless/" + fileName);
-            }
-        } catch (Exception e) {
-            showToast("无法启动下载，请重试。");
-        }
-    }
-
-    private void handleIncomingIntent(Intent intent) {
-        if (intent == null) {
-            return;
-        }
         String action = intent.getAction();
-        if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) {
-            return;
-        }
+        if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) return;
+        intent.putExtra(EXTRA_HANDLED, true);
 
-        final String subject = intent.getStringExtra(Intent.EXTRA_SUBJECT);
-        final String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+        final String text;
         final List<Uri> uris = new ArrayList<>();
-        if (Intent.ACTION_SEND.equals(action)) {
-            Uri single = getParcelableExtraCompat(intent, Intent.EXTRA_STREAM);
-            if (single != null) {
-                uris.add(single);
+        try {
+            text = sharedText(intent);
+            if (Intent.ACTION_SEND.equals(action)) {
+                Uri uri = getSharedUri(intent);
+                if (uri != null) uris.add(uri);
+            } else {
+                List<Uri> multiple = getSharedUris(intent);
+                if (multiple != null) uris.addAll(multiple);
             }
-        } else {
-            ArrayList<Uri> multiple = getParcelableArrayListExtraCompat(intent, Intent.EXTRA_STREAM);
-            if (multiple != null) {
-                uris.addAll(multiple);
-            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Could not read the incoming share.");
+            showToast("无法读取分享内容。");
+            return;
         }
 
         ioExecutor.execute(() -> {
             try {
-                JSONObject payload = new JSONObject();
-                String shareId = UUID.randomUUID().toString();
-                payload.put("id", shareId);
-
-                StringBuilder combinedText = new StringBuilder();
-                if (subject != null && !subject.trim().isEmpty()) {
-                    combinedText.append(subject.trim());
+                if (shares.record(text, uris)) {
+                    runOnUiThread(() -> sendEvent("share-ready", null));
                 }
-                if (text != null && !text.trim().isEmpty()) {
-                    String trimmed = text.trim();
-                    if (combinedText.length() > 0 && !trimmed.contains(combinedText.toString())) {
-                        combinedText.append("\n");
-                    }
-                    if (!combinedText.toString().equals(trimmed)) {
-                        combinedText.append(trimmed);
-                    }
+            } catch (Exception e) {
+                Log.w(TAG, "Could not persist the incoming share.");
+                showToast("保存分享失败，请重试。");
+            }
+        });
+    }
+
+    @Override
+    public void onDestroy() {
+        destroyed = true;
+        activeReplyProxy = null;
+        pendingBackId = null;
+        mainHandler.removeCallbacksAndMessages(null);
+        WebView webView = webView();
+        if (listenerAttached && webView != null) WebViewCompat.removeWebMessageListener(webView, BRIDGE_NAME);
+        ioExecutor.execute(exports::abortAll);
+        ioExecutor.shutdown();
+        super.onDestroy();
+    }
+
+    private void onPostMessage(WebView view, WebMessageCompat message, Uri sourceOrigin,
+            boolean isMainFrame, JavaScriptReplyProxy replyProxy) {
+        if (!isMainFrame || !BuildConfig.APP_ORIGIN.equals(sourceOrigin.toString()) || destroyed) return;
+        if (message.getType() != WebMessageCompat.TYPE_STRING) return;
+        String json = message.getData();
+        if (json == null || json.length() > MAX_REQUEST_CHARS) return;
+
+        JSONObject request;
+        String reqId;
+        try {
+            request = new JSONObject(json);
+            reqId = requiredString(request, "reqId");
+            if (reqId.length() > 128) return;
+        } catch (JSONException | IllegalArgumentException e) {
+            return;
+        }
+
+        activeReplyProxy = replyProxy;
+        String action;
+        try {
+            action = requiredString(request, "action");
+        } catch (IllegalArgumentException e) {
+            reply(replyProxy, reqId, null, e.getMessage());
+            return;
+        }
+        if ("backHandled".equals(action)) {
+            Object handled = request.opt("handled");
+            if (!(handled instanceof Boolean) || !reqId.equals(pendingBackId)) {
+                reply(replyProxy, reqId, null, "Invalid or expired back response.");
+                return;
+            }
+            pendingBackId = null;
+            reply(replyProxy, reqId, new JSONObject(), null);
+            if (!(Boolean) handled) defaultBack();
+            return;
+        }
+
+        ioExecutor.execute(() -> {
+            if (destroyed) return;
+            try {
+                JSONObject data = handleRequest(action, request);
+                mainHandler.post(() -> reply(replyProxy, reqId, data, null));
+            } catch (IllegalArgumentException e) {
+                mainHandler.post(() -> reply(replyProxy, reqId, null, e.getMessage()));
+            } catch (Exception e) {
+                Log.w(TAG, "Native bridge I/O failed.");
+                mainHandler.post(() -> reply(replyProxy, reqId, null, "Native file operation failed."));
+            }
+        });
+    }
+
+    private JSONObject handleRequest(String action, JSONObject request) throws Exception {
+        switch (action) {
+            case "listPendingShares":
+                return shares.list();
+            case "ackShare":
+                shares.ack(requiredString(request, "shareId"));
+                return new JSONObject();
+            case "discardShareFile":
+                shares.discardFile(requiredString(request, "shareId"), requiredString(request, "fileId"));
+                return new JSONObject();
+            case "readShareChunk":
+                return shares.readChunk(requiredString(request, "fileId"),
+                        requiredInteger(request, "offset"), requiredInteger(request, "length"));
+            case "beginExport":
+                return new JSONObject().put("exportId", exports.begin(requiredString(request, "fileName"),
+                        requiredString(request, "mimeType"), requiredInteger(request, "totalSize")));
+            case "writeExportChunk":
+                return new JSONObject().put("written", exports.write(
+                        requiredString(request, "exportId"), requiredString(request, "chunkBase64")));
+            case "finishExport":
+                String savedName = exports.finish(requiredString(request, "exportId"));
+                showToast("已保存到 下载/Edgeless/" + savedName);
+                return new JSONObject().put("savedName", savedName);
+            case "abortExport":
+                if (!exports.abort(requiredString(request, "exportId"))) {
+                    throw new IllegalArgumentException("Could not remove the incomplete export.");
                 }
-                payload.put("text", combinedText.toString());
+                return new JSONObject();
+            default:
+                throw new IllegalArgumentException("Unknown native action.");
+        }
+    }
 
-                JSONArray filesArray = new JSONArray();
-                JSONArray rejectedFiles = new JSONArray();
-                int skippedFiles = 0;
-                long totalBytes = 0;
+    private static String requiredString(JSONObject request, String key) {
+        Object value = request.opt(key);
+        if (!(value instanceof String) || ((String) value).isEmpty()) {
+            throw new IllegalArgumentException("Missing or invalid " + key + ".");
+        }
+        return (String) value;
+    }
 
-                File shareDir = new File(getCacheDir(), "edgeless-share");
-                if (!shareDir.exists()) {
-                    shareDir.mkdirs();
-                }
+    private static long requiredInteger(JSONObject request, String key) {
+        Object value = request.opt(key);
+        if (!(value instanceof Integer) && !(value instanceof Long)) {
+            throw new IllegalArgumentException("Missing or invalid " + key + ".");
+        }
+        return ((Number) value).longValue();
+    }
 
-                ContentResolver resolver = getContentResolver();
-                for (Uri uri : uris) {
-                    if (uri == null) continue;
-                    if (filesArray.length() >= MAX_SHARE_FILES) {
-                        skippedFiles++;
-                        continue;
-                    }
-                    String name = queryDisplayName(resolver, uri);
-                    String mime = resolver.getType(uri);
-                    if (mime == null || mime.trim().isEmpty()) {
-                        mime = "application/octet-stream";
-                    }
+    private void reply(JavaScriptReplyProxy proxy, String reqId, JSONObject data, String error) {
+        if (destroyed) return;
+        try {
+            JSONObject response = new JSONObject().put("reqId", reqId).put("ok", error == null);
+            if (error == null) response.put("data", data);
+            else response.put("error", error);
+            proxy.postMessage(response.toString());
+        } catch (JSONException | RuntimeException e) {
+            Log.w(TAG, "Could not deliver native bridge reply.");
+        }
+    }
 
-                    String fileId = UUID.randomUUID().toString();
-                    File tempFile = new File(shareDir, fileId);
-                    long written = copyUriWithLimit(resolver, uri, tempFile, MAX_FILE_BYTES);
-                    if (written < 0) {
-                        tempFile.delete();
-                        rejectedFiles.put(name);
-                        continue;
-                    }
-                    if (totalBytes + written > MAX_TOTAL_BYTES) {
-                        tempFile.delete();
-                        skippedFiles++;
-                        continue;
-                    }
-                    totalBytes += written;
-                    sharedFiles.put(fileId, tempFile);
+    private boolean sendEvent(String event, String reqId) {
+        JavaScriptReplyProxy proxy = activeReplyProxy;
+        if (destroyed || proxy == null) return false;
+        try {
+            JSONObject message = new JSONObject().put("event", event);
+            if (reqId != null) message.put("reqId", reqId);
+            proxy.postMessage(message.toString());
+            return true;
+        } catch (JSONException | RuntimeException e) {
+            activeReplyProxy = null;
+            return false;
+        }
+    }
 
-                    JSONObject fileMeta = new JSONObject();
-                    fileMeta.put("id", fileId);
-                    fileMeta.put("name", name);
-                    fileMeta.put("mime", mime);
-                    fileMeta.put("size", written);
-                    filesArray.put(fileMeta);
-                }
-
-                payload.put("files", filesArray);
-                payload.put("rejectedFiles", rejectedFiles);
-                payload.put("skippedFiles", skippedFiles);
-
-                if (combinedText.length() == 0 && filesArray.length() == 0 && rejectedFiles.length() == 0 && skippedFiles == 0) {
+    private void configureBackNavigation() {
+        backCallback = new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (pendingBackId != null) return;
+                String reqId = UUID.randomUUID().toString();
+                pendingBackId = reqId;
+                if (!sendEvent("back-pressed", reqId)) {
+                    pendingBackId = null;
+                    defaultBack();
                     return;
                 }
-
-                synchronized (pendingShares) {
-                    pendingShares.add(payload.toString());
-                }
-                notifyWebShareReady();
-            } catch (Exception ignored) {
-                showToast("无法读取分享内容。");
-            }
-        });
-    }
-
-    private void notifyWebShareReady() {
-        runOnUiThread(() -> {
-            WebView webView = getBridge() != null ? getBridge().getWebView() : null;
-            if (webView != null) {
-                webView.evaluateJavascript(
-                        "window.dispatchEvent(new CustomEvent('edgeless-native-share'))",
-                        null
-                );
-            }
-        });
-    }
-
-    private long copyUriWithLimit(ContentResolver resolver, Uri uri, File destination, long maxBytes) {
-        try (InputStream in = resolver.openInputStream(uri);
-             OutputStream out = new FileOutputStream(destination)) {
-            if (in == null) return -1;
-            byte[] buffer = new byte[16384];
-            long total = 0;
-            int read;
-            while ((read = in.read(buffer)) != -1) {
-                total += read;
-                if (total > maxBytes) {
-                    return -1;
-                }
-                out.write(buffer, 0, read);
-            }
-            return total;
-        } catch (Exception e) {
-            return -1;
-        }
-    }
-
-    private String queryDisplayName(ContentResolver resolver, Uri uri) {
-        String fallback = "shared-file";
-        try (Cursor cursor = resolver.query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-            if (cursor != null && cursor.moveToFirst()) {
-                int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                if (idx >= 0) {
-                    String value = cursor.getString(idx);
-                    if (value != null && !value.trim().isEmpty()) {
-                        return sanitizeFileName(value);
+                mainHandler.postDelayed(() -> {
+                    if (reqId.equals(pendingBackId)) {
+                        pendingBackId = null;
+                        defaultBack();
                     }
-                }
+                }, BACK_TIMEOUT_MS);
             }
-        } catch (Exception ignored) {
-        }
-        String segment = uri.getLastPathSegment();
-        return segment != null && !segment.trim().isEmpty() ? sanitizeFileName(segment) : fallback;
+        };
+        getOnBackPressedDispatcher().addCallback(this, backCallback);
     }
 
-    private void clearShareCache() {
-        for (File file : sharedFiles.values()) {
-            file.delete();
-        }
-        sharedFiles.clear();
-        File shareDir = new File(getCacheDir(), "edgeless-share");
-        File[] leftovers = shareDir.listFiles();
-        if (leftovers != null) {
-            for (File f : leftovers) {
-                f.delete();
+    private void defaultBack() {
+        WebView webView = webView();
+        if (webView != null && webView.canGoBack()) {
+            webView.goBack();
+        } else {
+            backCallback.setEnabled(false);
+            try {
+                getOnBackPressedDispatcher().onBackPressed();
+            } finally {
+                backCallback.setEnabled(true);
             }
         }
     }
 
-    @SuppressWarnings("deprecation")
-    private Uri getParcelableExtraCompat(Intent intent, String key) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            return intent.getParcelableExtra(key, Uri.class);
+    private WebView webView() {
+        return getBridge() == null ? null : getBridge().getWebView();
+    }
+
+    private void configureSystemBars() {
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        WindowInsetsControllerCompat controller =
+                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        controller.setAppearanceLightStatusBars(true);
+        controller.setAppearanceLightNavigationBars(true);
+
+        WebView webView = webView();
+        if (webView == null) return;
+        ViewCompat.setOnApplyWindowInsetsListener(webView, (view, insets) -> {
+            Insets padding = insets.getInsets(WindowInsetsCompat.Type.systemBars()
+                    | WindowInsetsCompat.Type.ime() | WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(padding.left, padding.top, padding.right, padding.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
+        ViewCompat.requestApplyInsets(webView);
+    }
+
+    private void enqueueHttpDownload(String url, String userAgent, String disposition, String mimeType, long length) {
+        if (url == null) return;
+        Uri uri = Uri.parse(url);
+        if (!"https".equals(uri.getScheme()) && !"http".equals(uri.getScheme())) return;
+        try {
+            DownloadManager.Request request = new DownloadManager.Request(uri);
+            String fileName = ExportSessions.safeName(URLUtil.guessFileName(url, disposition, mimeType));
+            if (BuildConfig.APP_ORIGIN.equals(uri.getScheme() + "://" + uri.getEncodedAuthority())) {
+                String cookies = CookieManager.getInstance().getCookie(url);
+                if (cookies != null && !cookies.isEmpty()) request.addRequestHeader("Cookie", cookies);
+            }
+            if (userAgent != null && !userAgent.isEmpty()) request.addRequestHeader("User-Agent", userAgent);
+            if (mimeType != null && !mimeType.isEmpty()) request.setMimeType(mimeType);
+            request.setTitle(fileName);
+            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Edgeless/" + fileName);
+            DownloadManager manager = getSystemService(DownloadManager.class);
+            if (manager == null) throw new IllegalStateException("Download manager unavailable.");
+            manager.enqueue(request);
+            showToast("正在下载到 下载/Edgeless/" + fileName);
+        } catch (RuntimeException e) {
+            showToast("无法启动下载，请重试。");
         }
-        return intent.getParcelableExtra(key);
+    }
+
+    private static String sharedText(Intent intent) {
+        String subject = textExtra(intent, Intent.EXTRA_SUBJECT);
+        String text = textExtra(intent, Intent.EXTRA_TEXT);
+        if (subject.isEmpty() || text.contains(subject)) return text;
+        return text.isEmpty() ? subject : subject + "\n" + text;
+    }
+
+    private static String textExtra(Intent intent, String key) {
+        CharSequence value = intent.getCharSequenceExtra(key);
+        return value == null ? "" : value.toString().trim();
     }
 
     @SuppressWarnings("deprecation")
-    private ArrayList<Uri> getParcelableArrayListExtraCompat(Intent intent, String key) {
+    private static Uri getSharedUri(Intent intent) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            return intent.getParcelableArrayListExtra(key, Uri.class);
+            return intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
         }
-        return intent.getParcelableArrayListExtra(key);
+        return intent.getParcelableExtra(Intent.EXTRA_STREAM);
     }
 
-    private String sanitizeFileName(String raw) {
-        String cleaned = raw == null ? "" : raw.replaceAll("[<>:\"/\\\\|?*\\x00-\\x1f]", "_").trim();
-        return cleaned.isEmpty() ? "edgeless-file" : cleaned;
+    @SuppressWarnings("deprecation")
+    private static List<Uri> getSharedUris(Intent intent) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri.class);
+        }
+        return intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
     }
 
     private void showToast(String message) {
-        runOnUiThread(() -> Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show());
-    }
-
-    private class EdgelessNativeBridge {
-        @JavascriptInterface
-        public String consumePendingShares() {
-            JSONArray list = new JSONArray();
-            synchronized (pendingShares) {
-                while (!pendingShares.isEmpty()) {
-                    try {
-                        list.put(new JSONObject(pendingShares.poll()));
-                    } catch (Exception ignored) {
-                    }
-                }
-            }
-            return list.toString();
-        }
-
-        @JavascriptInterface
-        public String readSharedFileBase64(String fileId) {
-            if (fileId == null) return "";
-            File file = sharedFiles.remove(fileId);
-            if (file == null || !file.exists()) return "";
-            try (InputStream in = new FileInputStream(file);
-                 ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-                byte[] buffer = new byte[16384];
-                int read;
-                while ((read = in.read(buffer)) != -1) {
-                    out.write(buffer, 0, read);
-                }
-                return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
-            } catch (Exception e) {
-                return "";
-            } finally {
-                file.delete();
-            }
-        }
-
-        @JavascriptInterface
-        public void discardSharedFile(String fileId) {
-            if (fileId == null) return;
-            File file = sharedFiles.remove(fileId);
-            if (file != null) {
-                file.delete();
-            }
-        }
-
-        @JavascriptInterface
-        public boolean saveBase64File(String fileName, String mimeType, String base64Data) {
-            if (base64Data == null || base64Data.isEmpty()) {
-                return false;
-            }
-            String safeName = sanitizeFileName(fileName);
-            String safeMime = (mimeType == null || mimeType.trim().isEmpty())
-                    ? "application/octet-stream"
-                    : mimeType.trim();
-            try {
-                byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    ContentValues values = new ContentValues();
-                    values.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
-                    values.put(MediaStore.Downloads.MIME_TYPE, safeMime);
-                    values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Edgeless");
-                    values.put(MediaStore.Downloads.IS_PENDING, 1);
-
-                    ContentResolver resolver = getContentResolver();
-                    Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-                    if (uri == null) return false;
-                    try (OutputStream out = resolver.openOutputStream(uri)) {
-                        if (out == null) return false;
-                        out.write(bytes);
-                    }
-                    values.clear();
-                    values.put(MediaStore.Downloads.IS_PENDING, 0);
-                    resolver.update(uri, values, null, null);
-                } else {
-                    File dir = new File(
-                            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                            "Edgeless"
-                    );
-                    if (!dir.exists()) {
-                        dir.mkdirs();
-                    }
-                    File target = new File(dir, safeName);
-                    try (OutputStream out = new FileOutputStream(target)) {
-                        out.write(bytes);
-                    }
-                }
-                showToast("已保存到 下载/Edgeless/" + safeName);
-                return true;
-            } catch (Exception e) {
-                showToast("保存文件失败，请重试。");
-                return false;
-            }
-        }
+        runOnUiThread(() -> {
+            if (!destroyed) Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+        });
     }
 }

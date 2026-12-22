@@ -1,9 +1,10 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { win32 } from 'node:path'
 import { finished } from 'node:stream'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { eq } from 'drizzle-orm'
 import type { Asset, AssetUploadResponse, Visibility } from '@edgeless/shared'
-import { assets } from '../../db/schema.js'
+import { assetMetadata, assets } from '../../db/schema.js'
 import { fail } from '../../errors.js'
 import { processAsset } from './process.js'
 
@@ -21,6 +22,7 @@ export function withFreshSlug<T>(save: (slug: string) => T): T {
 
 // Reserve before Fastify parses any body. Keep buffered uploads bounded while
 // they wait for the decoder, and release on parser errors and disconnects too.
+const reservations = new WeakMap<FastifyRequest, () => void>()
 const activeUploads = new WeakMap<FastifyInstance, number>()
 export async function admitUpload(request: FastifyRequest, reply: FastifyReply) {
   const app = request.server
@@ -30,10 +32,39 @@ export async function admitUpload(request: FastifyRequest, reply: FastifyReply) 
     return fail(reply, 503, 'SERVER_BUSY', 'Too many concurrent uploads')
   }
   activeUploads.set(app, count + 1)
+  const release = () => { activeUploads.set(app, activeUploads.get(app)! - 1) }
   const cleanup = finished(reply.raw, () => {
     cleanup()
-    activeUploads.set(app, activeUploads.get(app)! - 1)
+    if (reservations.delete(request)) release()
   })
+  reservations.set(request, release)
+}
+
+// Before dispatch, parser failures and disconnects release via finished().
+// Once dispatched, even a disconnected upload holds its slot until work settles.
+export function uploadHandler(handler: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>) {
+  return async (request: FastifyRequest, reply: FastifyReply) => {
+    const release = reservations.get(request)
+    if (!release) return
+    reservations.delete(request)
+    try {
+      return await handler(request, reply)
+    } finally {
+      release()
+    }
+  }
+}
+
+const malformedPartCodes = new Set([
+  'FST_INVALID_MULTIPART_CONTENT_TYPE', 'FST_MP_PREMATURE_CLOSE', 'FST_PROTO_VIOLATION',
+  'FST_INVALID_JSON_FIELD_ERROR', 'FST_FIELDS_LIMIT', 'FST_FILES_LIMIT', 'FST_PARTS_LIMIT',
+])
+
+export function isMultipartSyntaxError(error: unknown) {
+  return error instanceof Error && (
+    malformedPartCodes.has((error as NodeJS.ErrnoException).code ?? '') ||
+    /^(?:Multipart: Boundary not found|Unexpected end of (?:multipart data|form)|Part terminated early|Malformed part header)/i.test(error.message)
+  )
 }
 
 export async function readFileField(request: FastifyRequest) {
@@ -42,7 +73,10 @@ export async function readFileField(request: FastifyRequest) {
     if (part.type !== 'file') continue
     const bytes = await part.toBuffer()
     if (part.file.truncated) throw Object.assign(new Error('File too large'), { statusCode: 413 })
-    if (part.fieldname === 'file') file = { bytes, filename: part.filename }
+    if (part.fieldname === 'file' && typeof part.filename === 'string') {
+      const filename = win32.basename(part.filename).replace(/[\x00-\x1f\x7f]/g, ' ').trim() || 'file'
+      file = { bytes, filename }
+    }
   }
   return file
 }
@@ -86,7 +120,7 @@ async function storeUpload(app: FastifyInstance, bytes: Buffer, originalName: st
       keys.length = 0
       return { ...asset, deduplicated: false }
     }
-    const existing = app.db.select().from(assets).where(eq(assets.sha256, sha256)).get()
+    const existing = app.db.select(assetMetadata).from(assets).where(eq(assets.sha256, sha256)).get()
     if (!existing) throw new Error('Concurrent asset disappeared')
     return { ...existing, deduplicated: true }
   } finally {
@@ -103,7 +137,7 @@ export async function ingestAssetBuffer(
     throw Object.assign(new Error('File too large'), { statusCode: 413 })
   }
   const sha256 = createHash('sha256').update(bytes).digest('hex')
-  const existing = app.db.select().from(assets).where(eq(assets.sha256, sha256)).get()
+  const existing = app.db.select(assetMetadata).from(assets).where(eq(assets.sha256, sha256)).get()
   let result: AssetUploadResponse | null
   if (existing) {
     result = { ...existing, deduplicated: true }
@@ -121,12 +155,12 @@ export async function ingestAssetBuffer(
   }
   if (defaultVisibility === 'public' && (!result.publicSlug || result.visibility !== 'public')) {
     // Concurrent public uploads must return the same live slug.
-    const current = app.db.select().from(assets).where(eq(assets.id, result.id)).get()
+    const current = app.db.select(assetMetadata).from(assets).where(eq(assets.id, result.id)).get()
     if (!current) throw new Error('Concurrent asset disappeared')
     if (current.visibility === 'public' && current.publicSlug) return { ...current, deduplicated: true }
     const promoted = withFreshSlug(publicSlug => app.db.update(assets)
       .set({ visibility: 'public', publicSlug, visibilityChangedAt: Date.now() })
-      .where(eq(assets.id, current.id)).returning().get())
+      .where(eq(assets.id, current.id)).returning(assetMetadata).get())
     return { ...promoted, deduplicated: true }
   }
   return result

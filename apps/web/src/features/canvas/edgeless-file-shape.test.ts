@@ -5,7 +5,7 @@ import {
 import { createShapeId, createTLSchema, createTLSchemaFromUtils, createTLStore, defaultShapeSchemas, Editor, HistoryManager, PageRecordType, T } from 'tldraw'
 import type { TLShape, TLHistoryBatchOptions } from 'tldraw'
 import { expect, it } from 'vitest'
-import { completeFileCard, EdgelessFileShapeUtil } from './edgeless-file-shape'
+import { completeFileCard, EdgelessFileShapeUtil, settleFileUpload } from './edgeless-file-shape'
 import { syncedShapeUtils } from './shape-utils'
 import { EdgelessLinkShapeUtil } from './shapes/link-card/link-shape'
 import { EdgelessMarkdownShapeUtil } from './shapes/markdown/markdown-shape'
@@ -69,7 +69,7 @@ it('画布同步保留内置形状迁移，六种自定义形状与服务端验�
   }
 })
 
-it('撤销移除已上传的文件卡片，重做恢复带资源 ID 的就绪卡片', () => {
+it.each([false, true])('撤销移除已上传的文件卡片，重做恢复带资源 ID 的就绪卡片（阅读模式 %s）', readOnly => {
   const store = createTLStore({ shapeUtils: syncedShapeUtils })
   const index = 'a1' as TLShape['index']
   const page = PageRecordType.create({ name: 'Test page', index })
@@ -82,13 +82,24 @@ it('撤销移除已上传的文件卡片，重做恢复带资源 ID 的就绪卡
     x: 0, y: 0, rotation: 0, isLocked: false, opacity: 1, meta: {},
     props: { ...EdgelessFileShapeUtil.prototype.getDefaultProps(), fileName: 'notes.txt' },
   }
-  const editor = {
+  let readonly = false
+  const editor: Parameters<typeof settleFileUpload>[0] = {
+    isDisposed: false,
     getShape: () => store.get(id),
     run: (fn: () => void, options?: TLHistoryBatchOptions) => history.batch(fn, options),
-    getIsReadonly: () => false,
-    deleteShape: () => store.remove([id]),
+    getIsReadonly: () => readonly,
+    updateInstanceState: function (state) {
+      if (state.isReadonly !== undefined) readonly = state.isReadonly
+      return this as unknown as Editor
+    },
+    updateShape: function (shape) {
+      const existing = store.get(id)
+      if (!readonly && existing && shape) store.put([{ ...existing, props: { ...existing.props, ...shape.props } } as TLShape])
+      return this as unknown as Editor
+    },
+    deleteShape: () => { if (!readonly) store.remove([id]) },
     markHistoryStoppingPoint: (name: string) => Editor.prototype.markHistoryStoppingPoint.call({ history }, name),
-    createShape: (record: TLShape) => store.put([record]),
+    createShape: (record: TLShape) => { if (!readonly) store.put([record]) },
     getSelectedShapeIds: () => [],
     select: () => {},
   }
@@ -96,13 +107,25 @@ it('撤销移除已上传的文件卡片，重做恢复带资源 ID 的就绪卡
     editor.run(() => store.put([shape]), { history: 'ignore' })
     editor.run(() => store.put([{ ...shape, props: { ...shape.props, progress: 65 } }]), { history: 'ignore' })
     expect(history.getNumUndos()).toBe(0)
-    completeFileCard(editor, id, { id: 'asset-1', mime: 'text/plain', size: 42 })
+    readonly = readOnly
+    const asset = { id: 'asset-1', mime: 'text/plain', size: 42 }
+    if (readOnly) settleFileUpload(editor, id, asset)
+    else completeFileCard(editor, id, asset)
+    expect(readonly).toBe(readOnly)
     const ready = { status: 'ready', assetId: 'asset-1', progress: 100 }
     expect(store.get(id)?.props).toMatchObject(ready)
     history.undo()
     expect(store.get(id)).toBeUndefined()
     history.redo()
     expect(store.get(id)?.props).toMatchObject(ready)
+    if (readOnly) {
+      expect(settleFileUpload(editor, id)).toBeUndefined()
+      expect(store.get(id)?.props).toMatchObject(ready)
+      editor.run(() => store.put([shape]), { history: 'ignore' })
+      settleFileUpload(editor, id)
+      expect(store.get(id)?.props).toMatchObject({ status: 'failed' })
+      expect(readonly).toBe(true)
+    }
   } finally {
     history.dispose()
     store.dispose()

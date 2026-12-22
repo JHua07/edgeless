@@ -53,8 +53,21 @@ describe('认证接口', () => {
     await expect(api.createToken({ name: ' 图片 ' })).resolves.toEqual(created)
     expect(fetch).toHaveBeenCalledWith('/api/tokens', expect.objectContaining({
       method: 'POST',
-      body: JSON.stringify({ name: '图片' }),
+      body: JSON.stringify({ name: '图片', scope: 'upload:public' }),
       cache: 'no-store',
+    }))
+  })
+
+  it('明确请求中转站投递权限', async () => {
+    const created = {
+      id: 'drop-token', name: '捷径', scope: 'drops:write', createdAt: 1,
+      lastUsedAt: null, revokedAt: null, token: 'edg_test_drop_example',
+    }
+    const fetch = vi.fn().mockResolvedValue(Response.json(created, { status: 201 }))
+    vi.stubGlobal('fetch', fetch)
+    await expect(api.createToken({ name: '捷径', scope: 'drops:write' })).resolves.toEqual(created)
+    expect(fetch).toHaveBeenCalledWith('/api/tokens', expect.objectContaining({
+      body: JSON.stringify({ name: '捷径', scope: 'drops:write' }),
     }))
   })
 })

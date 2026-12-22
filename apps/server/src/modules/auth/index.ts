@@ -67,10 +67,10 @@ export function registerAuth(app: FastifyInstance, sockets: SessionSockets) {
     columns: { tokenHash: false }, orderBy: desc(apiTokens.createdAt),
   }).sync())
   app.post('/api/tokens', protectedRoute, async (request, reply) => {
-    const { name } = createApiTokenRequestSchema.parse(request.body)
+    const { name, scope } = createApiTokenRequestSchema.parse(request.body)
     const token = 'edg_' + generateToken()
     const info: ApiTokenInfo = {
-      id: randomUUID(), name, scope: 'upload:public',
+      id: randomUUID(), name, scope,
       lastUsedAt: null, createdAt: Date.now(), revokedAt: null,
     }
     db.insert(apiTokens).values({ ...info, tokenHash: apiTokenDigest(token) }).run()

@@ -9,6 +9,8 @@ import { loadEnv, type Env, type EnvInput } from './config/env.js'
 import { openDatabase, type Db } from './db/index.js'
 import { LocalDiskStorage, type StorageProvider } from './storage/index.js'
 import { SessionSockets } from './modules/auth/sockets.js'
+import { apiLimiter, type ApiRateLimit } from './modules/auth/guards.js'
+import { isMultipartSyntaxError } from './modules/assets/ingest.js'
 import { registerAuth } from './modules/auth/index.js'
 import { isolateHosts, registerWeb } from './modules/routing/index.js'
 import { registerImages } from './modules/routing/images.js'
@@ -30,6 +32,7 @@ declare module 'fastify' {
     env: Env
     db: Db
     storage: StorageProvider
+    checkApiLimit: ReturnType<typeof apiLimiter>
     renewalIntervalMs: number
     persistDirtyRooms: () => void
   }
@@ -38,6 +41,7 @@ declare module 'fastify' {
 export interface AppOptions extends LookupOptions {
   env?: Partial<EnvInput>
   adminPasswordHash?: string
+  apiRateLimit?: ApiRateLimit
   renewalIntervalMs?: number
   persistDelayMs?: number
   searchPersistIntervalMs?: number
@@ -72,12 +76,13 @@ export async function buildApp(options: AppOptions = {}) {
     prune.run(Date.now())
 
     app.decorate('env', env)
+    app.decorate('checkApiLimit', apiLimiter(app, options.apiRateLimit))
     app.decorate('db', db)
     app.decorate('storage', options.storage ?? new LocalDiskStorage(env.DATA_DIR))
     app.decorate('renewalIntervalMs', options.renewalIntervalMs ?? 24 * 60 * 60 * 1000)
 
     app.setErrorHandler((error, request, reply) => {
-      if (error instanceof ZodError) return fail(reply, 400, 'INVALID_REQUEST', 'Invalid request')
+      if (error instanceof ZodError || isMultipartSyntaxError(error)) return fail(reply, 400, 'INVALID_REQUEST', 'Invalid request')
       const status = (error as { statusCode?: number }).statusCode ?? 500
       if (status === 413) return fail(reply, 413, 'PAYLOAD_TOO_LARGE', 'Payload too large')
       if (status === 429) return fail(reply, 429, 'RATE_LIMITED', 'Too many requests')

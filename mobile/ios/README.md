@@ -18,9 +18,9 @@ Edgeless 在 iOS 上提供两种方案，均支持服务端热更新（前端升
 3. 构建完成后在 Artifacts 下载 **`edgeless-ios-unsigned.ipa`**；
 4. 通过 **SideStore / AltStore / Sideloadly**（免费 Apple ID 需每 7 天续签）、**TrollStore**（兼容系统永久免签）或个人苹果开发者证书签名安装到 iPhone / iPad。
 
-> 如在 macOS 本机（已安装 Xcode 与 CocoaPods）直接构建：
+> 在 macOS 本机安装 Xcode（Capacitor 8 默认使用 SwiftPM）后可直接构建：
 > ```bash
 > cd mobile/ios
-> pnpm install --ignore-workspace
+> pnpm install --ignore-workspace --frozen-lockfile
 > EDGELESS_APP_URL="https://note.example.com" pnpm run build:ipa
 > ```

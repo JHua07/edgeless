@@ -276,20 +276,31 @@ export class NotebookSyncManager {
   }
 }
 
-const query = z.object({ sessionId: z.string().min(1).optional() })
+const query = z.object({
+  sessionId: z.string().min(1).optional(),
+  generation: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().nonnegative()).optional(),
+})
 
 export function registerSync(app: FastifyInstance, options: AppOptions, sessions: SessionSockets) {
   const sync = new NotebookSyncManager(app, sessions, options.persistDelayMs, options.snapshotIntervalMs, options.maxPersistIntervalMs)
   app.addHook('onClose', async () => sync.close())
-  const exists = app.db.$client.prepare('SELECT 1 FROM notebooks WHERE id = ? AND deleted_at IS NULL')
+  const generation = app.db.$client.prepare(
+    'SELECT restore_generation FROM notebooks WHERE id = ? AND deleted_at IS NULL'
+  ).pluck()
   app.get<{ Params: { id: string }, Querystring: z.infer<typeof query> }>('/ws/notebooks/:id', {
     websocket: true,
     onRequest: requireSession, // Includes the Origin check before any session renewal.
     preValidation: async (request, reply) => {
-      if (!exists.get(request.params.id)) return notFound(reply)
-      query.parse(request.query)
+      if (generation.get(request.params.id) === undefined) return notFound(reply)
+      request.query = query.parse(request.query)
     },
   }, (socket, request) => {
+    // Re-read after upgrade. No await between this check and synchronous room admission.
+    const current = generation.get(request.params.id) as number | undefined
+    if (current === undefined) return socket.close()
+    if (request.query.generation !== undefined && current > request.query.generation) {
+      return socket.close(4099, 'snapshot_restored')
+    }
     sync.connect(request.params.id, request.query.sessionId ?? randomUUID(), request.session!.id, socket)
   })
   return sync

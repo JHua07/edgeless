@@ -13,7 +13,7 @@
 
 ```bash
 cd mobile/android
-pnpm install --ignore-workspace
+pnpm install --ignore-workspace --frozen-lockfile
 
 # 1) 生成个人发布签名密钥（仅首次，妥善备份，不要提交到 Git）
 mkdir -p keystore
@@ -35,6 +35,8 @@ pnpm run build:release
 ```bash
 EDGELESS_APP_URL="https://note.example.com" pnpm run build:debug
 ```
+
+本地调试若使用 HTTP，请同时设置 `EDGELESS_ANDROID_DEBUG=1`。该选项也会开启 WebView 调试，Release 构建要求 HTTPS。
 
 ## GitHub Actions 云端手动构建
 

@@ -40,8 +40,8 @@ beforeEach(async () => {
     },
     adminPasswordHash: hash,
   })
-  app.get('/api/probe', { onRequest: requireApiToken }, async request => request.apiToken)
-  app.post('/api/probe', { onRequest: requireApiToken }, async request => request.apiToken)
+  app.get('/api/probe', { onRequest: requireApiToken('upload:public') }, async request => request.apiToken)
+  app.post('/api/probe', { onRequest: requireApiToken('upload:public') }, async request => request.apiToken)
 })
 afterEach(async () => {
   await app.close()
@@ -121,6 +121,7 @@ it('serves health and initializes WAL, FTS5 and all metadata tables idempotently
     { version: 4, name: '0004_m2_asset_visibility_ts' },
     { version: 5, name: '0005_m3_snapshot_refs_and_gen' },
     { version: 6, name: '0006_canvas_background_and_viewport' },
+    { version: 7, name: '0007_token_scopes_and_resilience' },
   ])
   const indexes = sqlite.prepare("SELECT name FROM sqlite_master WHERE type='index'").pluck().all()
   expect(indexes).toEqual(expect.arrayContaining([

@@ -3,7 +3,7 @@ import type { Asset, EdgelessFileShapeProps } from '@edgeless/shared'
 import { Download, Eye } from 'lucide-react'
 import { useState } from 'react'
 import { BaseBoxShapeUtil, HTMLContainer, T } from 'tldraw'
-import type { TLEditorRunOptions, TLShape, TLShapeId } from 'tldraw'
+import type { Editor, TLEditorRunOptions, TLShape, TLShapeId } from 'tldraw'
 import { api } from '../../api'
 import { fileIcon, formatBytes } from '../../lib/files'
 import { MediaPreview } from '../../lib/media-preview'
@@ -46,6 +46,27 @@ export function completeFileCard(
       props: { ...shape.props, status: 'ready', assetId: asset.id, mime: asset.mime, size: asset.size, progress: 100 },
     })
     if (selection.includes(id)) editor.select(...selection)
+  })
+}
+
+type UploadEditor = FileCardEditor & Pick<Editor, 'isDisposed' | 'updateInstanceState' | 'updateShape'>
+
+export function settleFileUpload(editor: UploadEditor, id: TLShapeId, asset?: Pick<Asset, 'id' | 'mime' | 'size'>) {
+  if (editor.isDisposed) return
+  const shape = editor.getShape(id)
+  if (shape?.type !== EDGELESS_FILE_SHAPE_TYPE || shape.props.status !== 'uploading') return
+  const wasReadonly = editor.getIsReadonly()
+  editor.run(() => {
+    // The caller owns this upload. Restore Reading Mode within the same transaction.
+    if (wasReadonly) editor.updateInstanceState({ isReadonly: false }, { history: 'ignore' })
+    try {
+      if (asset) completeFileCard(editor, id, asset)
+      else editor.run(() => editor.updateShape({ id, type: EDGELESS_FILE_SHAPE_TYPE, props: { status: 'failed' } }), {
+        history: 'ignore', ignoreShapeLock: true,
+      })
+    } finally {
+      if (wasReadonly) editor.updateInstanceState({ isReadonly: true }, { history: 'ignore' })
+    }
   })
 }
 

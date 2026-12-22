@@ -49,15 +49,24 @@ jobs:
         working-directory: mobile/android
         run: pnpm install --ignore-workspace --frozen-lockfile
 
+      - name: Verify standalone Capacitor sync
+        working-directory: mobile/android
+        env:
+          EDGELESS_APP_URL: https://note.example.com
+        run: pnpm exec cap sync android
+
       - name: Decode release keystore (optional)
-        if: ${{ inputs.build_type == 'release' && secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        if: ${{ inputs.build_type == 'release' }}
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          mkdir -p mobile/android/keystore
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > mobile/android/keystore/release.jks
-          echo "EDGELESS_KEYSTORE_PATH=$GITHUB_WORKSPACE/mobile/android/keystore/release.jks" >> "$GITHUB_ENV"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            umask 077
+            mkdir -p mobile/android/keystore
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > mobile/android/keystore/release.jks
+            echo "EDGELESS_KEYSTORE_PATH=$GITHUB_WORKSPACE/mobile/android/keystore/release.jks" >> "$GITHUB_ENV"
+          fi
 
       - name: Build Android APK
         working-directory: mobile/android

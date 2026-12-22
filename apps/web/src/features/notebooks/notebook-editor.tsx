@@ -21,6 +21,7 @@ const backgrounds = {
 const backgroundOptions = Object.entries(backgrounds) as [CanvasBackground, typeof backgrounds[CanvasBackground]][]
 const syncMessages = {
   synced: '已连接 · 实时同步',
+  saving: '正在同步更改…',
   waiting: '连接中…',
   offline: '已断开，未同步更改可能会丢失',
 } satisfies Record<CanvasSyncStatus, string>
@@ -262,7 +263,8 @@ export function NotebookEditor({
           <Suspense fallback={<div className="canvas-message" role="status">正在加载画布工具…</div>}>
             <NotebookCanvas notebookId={id} title={notebook.title} readOnly={readOnly}
               transferTarget={showCommands ? transferTarget : null} commandTarget={showCommands ? commandTarget : null}
-              restoreGeneration={notebook.restoreGeneration} initialViewport={notebook.viewport} canvasBackground={background}
+              restoreGeneration={notebook.restoreGeneration} initialViewport={notebook.viewport}
+              initialViewportSeq={notebook.viewportSeq ?? 0} canvasBackground={background}
               onSyncStatusChange={setSyncStatus} onExportReady={onExportReady}
               onUnsyncedRiskChange={onUnsyncedRiskChange} onInsertChange={onInsertChange}
               onEditingCheckChange={onEditingCheckChange} onDropSent={onDropSent} />

@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
 import { documentAssetIds, insertSnapshotRefs, readSnapshot } from '../modules/sync/snapshot-assets.js'
+import { parseViewport } from './schema.js'
 
 const migrations = [
   {
@@ -144,6 +145,40 @@ const migrations = [
         CHECK (canvas_background IN ('plain', 'dots', 'grid', 'lines'));
       ALTER TABLE notebooks ADD COLUMN viewport_json TEXT;
     `,
+  },
+  {
+    version: 7,
+    name: '0007_token_scopes_and_resilience',
+    sql: `
+      -- No inbound references before v7. Keep foreign key enforcement enabled.
+      CREATE TABLE api_tokens_v7 (
+        id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
+        scope TEXT NOT NULL CHECK (scope IN ('upload:public', 'drops:write')),
+        last_used_at INTEGER, created_at INTEGER NOT NULL, revoked_at INTEGER
+      );
+      INSERT INTO api_tokens_v7
+        SELECT id, name, token_hash, 'upload:public', last_used_at, created_at, revoked_at FROM api_tokens;
+      DROP TABLE api_tokens;
+      ALTER TABLE api_tokens_v7 RENAME TO api_tokens;
+      CREATE TABLE token_drop_idempotency (
+        token_id TEXT NOT NULL REFERENCES api_tokens(id) ON DELETE CASCADE,
+        idempotency_key TEXT NOT NULL, digest TEXT NOT NULL, receipt_json TEXT NOT NULL,
+        PRIMARY KEY (token_id, idempotency_key)
+      );
+      ALTER TABLE assets ADD COLUMN last_claimed_at INTEGER;
+      CREATE TABLE pending_blob_deletions (
+        storage_key TEXT PRIMARY KEY NOT NULL, created_at INTEGER NOT NULL
+      );
+      ALTER TABLE notebooks ADD COLUMN viewport_seq INTEGER NOT NULL DEFAULT 0;
+    `,
+    backfill(sqlite: Database.Database) {
+      const clear = sqlite.prepare('UPDATE notebooks SET viewport_json = NULL WHERE id = ?')
+      const rows = sqlite.prepare('SELECT id, viewport_json FROM notebooks WHERE viewport_json IS NOT NULL')
+      for (const row of rows.all() as { id: string, viewport_json: string }[]) {
+        if (!parseViewport(row.viewport_json)) clear.run(row.id)
+      }
+      if (sqlite.prepare('PRAGMA foreign_key_check').get()) throw new Error('Migration foreign key check failed')
+    },
   },
 ]
 

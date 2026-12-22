@@ -1,6 +1,7 @@
 import type { DropWithAsset } from '@edgeless/shared'
 import { useEffect, useRef, useState } from 'react'
 import { formatBytes } from '../../lib/files'
+import { isAndroidNativeBridgeAvailable, subscribeAndroid } from '../../lib/android-native'
 import { WorkspaceDialog } from '../notebooks/workspace-dialog'
 import {
   clearPendingShareMarker, discardShare, hasPendingShare, ingestNativeAndroidShares, isShareItemPending, loadPendingShares, removeShareItem, sendShareItem,
@@ -19,23 +20,21 @@ export function ShareTargetInbox({ onDropSent }: { onDropSent: (drop: DropWithAs
 
   useEffect(() => () => sending.current?.abort(), [])
 
-  useEffect(() => {
-    const onNativeShare = () => setAttempt(value => value + 1)
-    window.addEventListener('edgeless-native-share', onNativeShare)
-    return () => window.removeEventListener('edgeless-native-share', onNativeShare)
-  }, [])
+  useEffect(() => subscribeAndroid(event => {
+    if (event.event === 'share-ready') setAttempt(value => value + 1)
+  }), [])
 
   useEffect(() => {
-    const hasNativeBridge = Boolean(window.EdgelessAndroid?.consumePendingShares)
+    const hasNativeBridge = isAndroidNativeBridgeAvailable()
     if (!('indexedDB' in window) && !hasPendingShare() && !hasNativeBridge) return
     let active = true
-    void ingestNativeAndroidShares()
-      .then(ingested => loadPendingShares().then(pending => ({ ingested, pending })))
-      .then(({ ingested, pending }) => {
+    void ingestNativeAndroidShares().then(() => false, () => true)
+      .then(async nativeError => ({ pending: await loadPendingShares(), nativeError }))
+      .then(({ pending, nativeError }) => {
         if (!active) return
         setShares(pending)
-        setOpen(pending.length > 0 || ingested > 0 || hasPendingShare())
-        setLoadingError(false)
+        setOpen(pending.length > 0 || hasPendingShare())
+        setLoadingError(nativeError)
       }, () => { if (active) setLoadingError(true) })
     return () => { active = false }
   }, [attempt])
@@ -99,16 +98,18 @@ export function ShareTargetInbox({ onDropSent }: { onDropSent: (drop: DropWithAs
     }
   }
 
-  if (loadingError) return <div className="share-status" role="alert">
+  const loadFailure = loadingError && <div role="alert">
     无法读取此设备上的分享内容。
     <button type="button" className="button" onClick={() => setAttempt(value => value + 1)}>重试</button>
   </div>
+  if (!open && loadingError) return <div className="share-status">{loadFailure}</div>
 
   if (!open) return shares.length > 0 ? <div className="share-status">
     <button type="button" className="button" onClick={() => setOpen(true)}>处理待导入的分享</button>
   </div> : null
 
   return <WorkspaceDialog title="确认导入分享内容到中转站" close={() => setOpen(false)} busy={busy}>
+    {loadFailure}
     <div className="share-review">
       {!shares.length && <p role="status">{sent ? `已发送 ${sent} 项到中转站。` : '没有待导入的分享内容。'}</p>}
       {shares.map(share => <section className="share-review-entry" key={share.id}>

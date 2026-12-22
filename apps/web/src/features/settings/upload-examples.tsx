@@ -14,9 +14,11 @@ export function UploadExamples() {
   const curl = `curl --fail --silent --show-error -H "Authorization: Bearer <TOKEN>" -F "file=@./image.png" "${endpoint}"`
   const typora = `sh -c 'set -e; for file do curl --fail --silent --show-error -H "Authorization: Bearer <TOKEN>" -F "file=@$file" "${endpoint}" | jq -er ".url"; done' edgeless`
   const iosShortcutGuide = [
+    '先在设置中创建「中转站投递 (drops:write)」令牌。',
     `接口地址：${dropsEndpoint}`,
     `请求方法：POST`,
     `请求头：Authorization: Bearer <TOKEN>`,
+    '可选请求头：Idempotency-Key（每次投递生成唯一值，重试时复用同一个值）',
     `传图片/文件：请求体选「表单」，添加字段 file（类型选「文件」，值选「快捷指令输入」）`,
     `传文本/链接：请求体选「JSON」，添加字段 text（值选「快捷指令输入」）`,
     `快捷指令设置：开启「在共享表单中显示」，勾选文本、URL、图像与文件`,
@@ -30,7 +32,7 @@ export function UploadExamples() {
   return (
     <div className="upload-examples">
       <h3><Code2 size={17} aria-hidden="true" />PicGo / Typora 配置示例</h3>
-      <p className="muted">将示例中的 &lt;TOKEN&gt; 替换为已保存的 API 令牌。</p>
+      <p className="muted">将示例中的 &lt;TOKEN&gt; 替换为「公开图床上传 (upload:public)」令牌。</p>
       {([
         ['PicGo web-uploader', picgo],
         ['curl', curl],

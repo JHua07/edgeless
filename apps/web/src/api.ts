@@ -93,11 +93,13 @@ const resource = (collection: string, id: string) => `/api/${collection}/${encod
 type ViewportWrite = {
   viewport: NotebookViewport
   restoreGeneration: number
+  viewportSeq: number
   result: Promise<boolean>
   readonly sent: boolean
   saved?: boolean
 }
 const viewportWrites = new Map<string, ViewportWrite>()
+const viewportSequences = new Map<string, number>()
 
 export function assetContentUrl(id: string, variant?: 'preview' | 'thumb' | 'raw') {
   return `${resource('assets', id)}/content${variant ? `?variant=${variant}` : ''}`
@@ -212,39 +214,57 @@ export const api = {
     const notebook = await read(resource('notebooks', id), notebookSchema, { signal })
     const write = viewportWrites.get(id) ?? startedWith
     // A notebook can be reopened while its previous canvas is flushing the focus.
-    if (write?.restoreGeneration === notebook.restoreGeneration && write.saved !== false) {
+    if (write?.restoreGeneration === notebook.restoreGeneration && write.saved !== false
+      && write.viewportSeq > (notebook.viewportSeq ?? 0)) {
       return { ...notebook, viewport: write.viewport }
     }
     return notebook
   },
   updateNotebook: (id: string, body: UpdateNotebookRequest): Promise<Notebook> =>
     read(resource('notebooks', id), notebookSchema, json(updateNotebookRequestSchema.parse(body), 'PATCH')),
-  updateNotebookViewport(id: string, viewport: NotebookViewport, restoreGeneration: number, flushImmediately: boolean) {
+  updateNotebookViewport(id: string, viewport: NotebookViewport, restoreGeneration: number,
+    flushImmediately: boolean, initialViewportSeq = 0) {
     const previous = viewportWrites.get(id)
-    if (previous?.sent && previous.restoreGeneration === restoreGeneration && previous.viewport.x === viewport.x
-      && previous.viewport.y === viewport.y && previous.viewport.z === viewport.z && previous.viewport.pageId === viewport.pageId) {
+    const sameViewport = previous?.restoreGeneration === restoreGeneration && previous.viewport.x === viewport.x
+      && previous.viewport.y === viewport.y && previous.viewport.z === viewport.z && previous.viewport.pageId === viewport.pageId
+    if (sameViewport && (previous.sent || !flushImmediately)) {
       return previous.result
     }
 
+    const viewportSeq = Math.max(initialViewportSeq, viewportSequences.get(id) ?? 0) + 1
+    viewportSequences.set(id, viewportSeq)
     let sent = false
     const send = async () => {
       sent = true
       // Use fetch directly so a background write cannot trigger sign-out during teardown.
-      const response = await fetch(resource('notebooks', id), {
-        ...json({ viewport }, 'PATCH'), credentials: 'same-origin', keepalive: true,
-      })
+      let response: Response
+      try {
+        response = await fetch(resource('notebooks', id), {
+          ...json({ viewport, expectedGeneration: restoreGeneration, viewportSeq }, 'PATCH'),
+          credentials: 'same-origin', keepalive: true,
+        })
+      } catch {
+        return false
+      }
+      if (response.status === 401 || response.status === 409) throw new HttpError(response.status)
       return response.ok
     }
     // Coalesce waiting saves. On page exit, start the latest write before the browser freezes scripts.
     const request = previous && !flushImmediately
-      ? previous.result.then(() => viewportWrites.get(id) === write && send())
+      ? previous.result.catch(error => {
+        if (previous.restoreGeneration === restoreGeneration) throw error
+      }).then(() => viewportWrites.get(id) === write && send())
       : send()
-    const result = request.catch(() => false).then(saved => {
+    const result = request.then(saved => {
       write.saved = saved
-      if (viewportWrites.get(id) === write) viewportWrites.delete(id)
       return saved
+    }, error => {
+      write.saved = false
+      throw error
+    }).finally(() => {
+      if (viewportWrites.get(id) === write) viewportWrites.delete(id)
     })
-    const write: ViewportWrite = { viewport, restoreGeneration, result, get sent() { return sent } }
+    const write: ViewportWrite = { viewport, restoreGeneration, viewportSeq, result, get sent() { return sent } }
     viewportWrites.set(id, write)
     return result
   },

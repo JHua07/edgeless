@@ -12,7 +12,7 @@ import './styles.css'
 const authClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 const authKey = ['auth', 'me'] as const
 
-function App() {
+export function App() {
   const queryClient = useQueryClient()
   const channel = useRef<ReturnType<typeof openAuthChannel>>(undefined)
   const [sessionExpired, setSessionExpired] = useState(false)
@@ -50,7 +50,7 @@ function App() {
   if (session.isPending) {
     return <main className="gate"><p className="inline-status" role="status"><LoaderCircle className="animate-spin" size={18} />正在检查登录状态…</p></main>
   }
-  if (session.isError) {
+  if (!session.data && session.isError) {
     return (
       <main className="gate">
         <div className="gate-message">
@@ -65,13 +65,23 @@ function App() {
     queryClient.setQueryData(authKey, value)
   }} />
 
-  return <Shell key={session.data.id} session={session.data} onSignOut={() => {
-    clearSession()
-    channel.current?.signOut()
-  }} />
+  return <>
+    <Shell key={session.data.id} session={session.data} onSignOut={() => {
+      clearSession()
+      channel.current?.signOut()
+    }} />
+    {session.isError && <div className="share-status session-reconnect" role="status">
+      网络连接异常，正在保留当前编辑内容，恢复后将自动同步。
+      <button type="button" className="button" disabled={session.isFetching}
+        onClick={() => void session.refetch()}>重试</button>
+    </div>}
+  </>
 }
 
-registerShareTarget()
-createRoot(document.getElementById('root')!).render(
-  <StrictMode><QueryClientProvider client={authClient}><App /></QueryClientProvider></StrictMode>,
-)
+const root = typeof document === 'undefined' ? null : document.getElementById('root')
+if (root) {
+  registerShareTarget()
+  createRoot(root).render(
+    <StrictMode><QueryClientProvider client={authClient}><App /></QueryClientProvider></StrictMode>,
+  )
+}

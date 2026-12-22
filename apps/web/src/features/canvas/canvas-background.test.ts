@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { backgroundScreenStep } from './canvas-background'
+import { backgroundPatternTransform, backgroundScreenStep } from './canvas-background'
 
 it.each([
   { zoom: 0.05, scale: 16 },
@@ -12,6 +12,20 @@ it.each([
   expect(backgroundScreenStep('dots', zoom)).toBeCloseTo(24 * scale * zoom)
   expect(backgroundScreenStep('grid', zoom)).toBeCloseTo(24 * scale * zoom)
   expect(backgroundScreenStep('lines', zoom)).toBeCloseTo(32 * scale * zoom)
+})
+
+it('keeps the SVG spacing and translations finite for extreme camera values', () => {
+  for (const z of [1e308, Number.MIN_VALUE, 0, -0, -1, NaN, Infinity, 0.02, 1, 32]) {
+    const step = backgroundScreenStep('grid', z)
+    expect(Number.isFinite(step)).toBe(true)
+    for (const x of [1e308, -1e308, -0, NaN, Infinity]) {
+      const transform = backgroundPatternTransform({ x, y: -x, z }, step * 5, step / 2)
+      expect(transform).toMatch(/^translate\(.+ .+\)$/)
+      expect(transform).not.toMatch(/NaN|Infinity/)
+    }
+  }
+  expect(backgroundPatternTransform({ x: 1e308, y: NaN, z: 32 }, 24, 12)).toBe('translate(0 0)')
+  expect(backgroundPatternTransform({ x: 31, y: -0, z: 1 }, 24, 12)).toBe('translate(-5 -12)')
 })
 
 it('keeps dots, grid cells and rules between 14 and 48 screen pixels as zoom changes', () => {

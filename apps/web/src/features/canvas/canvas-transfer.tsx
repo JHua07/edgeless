@@ -20,7 +20,7 @@ import { dropDragType, dropFiltersKey, dropsKey, focusedDropKey } from '../drops
 import type { DropsState, FocusedDropState } from '../drops/drop-state'
 import { assetsKey } from '../gallery/asset-queries'
 import { findOrUploadAsset } from './asset-store'
-import { completeFileCard, fileCardSize } from './edgeless-file-shape'
+import { fileCardSize, settleFileUpload } from './edgeless-file-shape'
 import { PdfImportDialog } from './shapes/pdf/pdf-dialog'
 import type { PdfImportRequest } from './shapes/pdf/pdf-dialog'
 import { isPdfFile } from './shapes/pdf/pdf-range'
@@ -199,10 +199,10 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckC
             lastProgress = progress
             lastUpdate = now
           })
-          if (!controller.signal.aborted && !editor.isDisposed) completeFileCard(editor, id, asset)
+          if (!controller.signal.aborted && pending.has(id)) settleFileUpload(editor, id, asset)
           void client.invalidateQueries({ queryKey: assetsKey })
         } catch {
-          updateFile(id, { status: 'failed' })
+          if (pending.has(id)) settleFileUpload(editor, id)
           if (!controller.signal.aborted) addToast({ title: `「${file.name}」上传失败。`, severity: 'error' })
         } finally {
           pending.delete(id)
@@ -214,7 +214,7 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckC
     editor.registerExternalContentHandler('files', ({ files, point }) => handleFiles(files, point))
     return () => {
       editor.registerExternalContentHandler('files', null)
-      for (const id of pending) updateFile(id, { status: 'failed' })
+      for (const id of pending) settleFileUpload(editor, id)
       controller.abort()
     }
   }, [addToast, client, editor, toasts])

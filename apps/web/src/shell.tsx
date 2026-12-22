@@ -1,4 +1,4 @@
-import type { DropWithAsset, NotebookListQuery, SessionInfo } from '@edgeless/shared'
+import type { ApiTokenInfo, DropWithAsset, NotebookListQuery, SessionInfo } from '@edgeless/shared'
 import { QueryClient, QueryClientProvider, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   BookOpen, Images, Inbox, Layers2, PanelLeft, Search, Settings2, X,
@@ -22,6 +22,7 @@ import { ShareTargetInbox } from './features/pwa/share-target-inbox'
 import { SearchDialog } from './features/search/search-dialog'
 import { Settings, tokensKey } from './settings'
 import { TokenDialog } from './token-dialog'
+import { subscribeAndroidBack } from './lib/android-native'
 
 type View = 'notebooks' | 'gallery' | 'settings' | 'drop'
 type ShellProps = { session: SessionInfo; onSignOut: () => void }
@@ -58,6 +59,27 @@ const mobileTabs = [
   { view: 'gallery', label: '图库', icon: Images },
 ] as const
 
+const openDialog = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+
+export function handleAndroidBack({ dismissDrawer, onBack }: {
+  dismissDrawer?: () => void
+  onBack?: () => void
+}) {
+  const dialog = document.querySelector(openDialog)
+  if (dialog) {
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    return true
+  }
+  if (dismissDrawer) {
+    dismissDrawer()
+    return true
+  }
+  if (!onBack) return false
+  // Reply before a possible native confirmation dialog blocks JavaScript.
+  window.setTimeout(onBack, 0)
+  return true
+}
+
 export function Shell(props: ShellProps) {
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }))
   return <QueryClientProvider client={client}><Workspace {...props} /></QueryClientProvider>
@@ -90,10 +112,13 @@ function Workspace({ session, onSignOut }: ShellProps) {
   const nameInput = useRef<HTMLInputElement>(null)
   const mainPane = useRef<HTMLElement>(null)
   const drawerToggleRef = useRef<HTMLButtonElement>(null)
+  const drawerCloseRef = useRef<HTMLButtonElement>(null)
   const hasUnsyncedRisk = useRef(false)
   const onUnsyncedRiskChange = useCallback((hasRisk: boolean) => {
     hasUnsyncedRisk.current = hasRisk
   }, [])
+  const confirmLeavingCanvas = useCallback(() => !hasUnsyncedRisk.current
+    || window.confirm('当前画布可能有未同步的更改，确定离开吗？'), [])
   const dismissDrawer = useCallback(() => {
     closeDrawer()
     setFocusDrop(null)
@@ -121,7 +146,7 @@ function Workspace({ session, onSignOut }: ShellProps) {
   useEffect(() => {
     if (!drawerOpen || searchOpen || (mobile && !notebookId)) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) dismissDrawer()
+      if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector(openDialog)) dismissDrawer()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -129,6 +154,20 @@ function Workspace({ session, onSignOut }: ShellProps) {
   const view = selected === 'drop' && !mobile ? 'notebooks' : selected ?? (mobile ? 'drop' : 'notebooks')
   const showNotebooks = view === 'notebooks'
   const editorId = showNotebooks ? notebookId : null
+  const mobileDrawerOpen = mobile && editorId !== null && drawerOpen
+  useEffect(() => {
+    if (mobileDrawerOpen) drawerCloseRef.current?.focus()
+  }, [mobileDrawerOpen])
+
+  const closeEditor = useCallback(() => {
+    if (!confirmLeavingCanvas()) return
+    setNotebookId(null)
+    if (mobile) closeDrawer()
+  }, [mobile, closeDrawer, confirmLeavingCanvas])
+  useEffect(() => subscribeAndroidBack(() => handleAndroidBack({
+    dismissDrawer: mobileDrawerOpen ? dismissDrawer : undefined,
+    onBack: editorId ? closeEditor : undefined,
+  })), [mobileDrawerOpen, dismissDrawer, editorId, closeEditor])
   const foldersQuery = useFolders(showNotebooks || (!mobile && sidebarOpen))
   const folders = foldersQuery.data ?? []
   const list = useNotebookList(filters, showNotebooks)
@@ -144,11 +183,6 @@ function Workspace({ session, onSignOut }: ShellProps) {
       if (openNotebook(notebook.id)) setFilters(current => ({ ...current, view: 'all' }))
     },
   })
-
-  function confirmLeavingCanvas() {
-    return !hasUnsyncedRisk.current
-      || window.confirm('当前画布已断开连接，离开可能会丢失未同步的更改，确定离开吗？')
-  }
 
   function confirmRemove(id: string) {
     return id !== editorId || confirmLeavingCanvas()
@@ -179,10 +213,10 @@ function Workspace({ session, onSignOut }: ShellProps) {
     setNotebookId(current => current === id ? null : current)
   }
 
-  async function createToken(name: string) {
+  async function createToken(name: string, scope: ApiTokenInfo['scope']) {
     setCreatingToken(true)
     try {
-      const { token } = await api.createToken({ name })
+      const { token } = await api.createToken({ name, scope })
       setCreatedToken(token)
       void client.invalidateQueries({ queryKey: tokensKey })
     } finally {
@@ -253,11 +287,7 @@ function Workspace({ session, onSignOut }: ShellProps) {
             {editorId && <NotebookEditor key={editorId} id={editorId} folders={folders} mobile={mobile} leading={sidebarToggle}
               trailing={!mobile && <>{searchButton}{drawerToggle}</>}
               onOpenSearch={openSearch} onToggleDrawer={toggleDrawer} drawerOpen={drawerOpen} drawerToggleRef={drawerToggleRef}
-              onBack={() => {
-                if (!confirmLeavingCanvas()) return
-                setNotebookId(null)
-                if (mobile) closeDrawer()
-              }} onRemove={closeRemovedNotebook}
+              onBack={closeEditor} onRemove={closeRemovedNotebook}
               confirmRemove={confirmRemove} onUnsyncedRiskChange={onUnsyncedRiskChange}
               onInsertChange={onInsertChange} onEditingCheckChange={onEditingCheckChange} onDropSent={onDropSent} />}
             {showNotebooks && !editorId && <>
@@ -276,7 +306,7 @@ function Workspace({ session, onSignOut }: ShellProps) {
             <aside className="drawer" id="drop-drawer" aria-label="中转站">
               <header className="drawer-header">
                 <h2>中转站</h2>
-                <button type="button" className="icon-button" aria-label="关闭中转站" onClick={dismissDrawer}>
+                <button type="button" className="icon-button" ref={drawerCloseRef} aria-label="关闭中转站" onClick={dismissDrawer}>
                   <X size={19} aria-hidden="true" />
                 </button>
               </header>

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { and, desc, eq, getTableColumns, isNull, sql, type SQLWrapper } from 'drizzle-orm'
 import { searchQuerySchema, type SearchDropHit, type SearchNotebookHit, type SearchResponse } from '@edgeless/shared'
-import { assets, drops, dropsFts, notebooks, notebooksFts } from '../../db/schema.js'
+import { assetMetadata, assets, drops, dropsFts, notebooks, notebooksFts } from '../../db/schema.js'
 import { requireSession } from '../auth/guards.js'
 import { hydrateDrop } from '../drops/index.js'
 
@@ -97,7 +97,7 @@ export function registerSearch(app: FastifyInstance, persist: () => void, persis
       }
       if (scope !== 'notebooks' && items.size < limit) {
         const rows = db.select({
-          drop: drops, asset: assets,
+          drop: drops, asset: assetMetadata,
           text: dropsFts.textContent, file: dropsFts.fileName,
         }).from(dropsFts).innerJoin(drops, eq(drops.seq, dropsFts.seq))
           .leftJoin(assets, eq(assets.id, drops.assetId))

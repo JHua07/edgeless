@@ -118,6 +118,6 @@ export async function exportAnnotatedPdf(editor: Editor, selected: PdfPageShape,
     page.drawImage(await pdf.embedPng(await image.arrayBuffer()), { ...placement, rotate: degrees(angle) })
   }
 
-  downloadCanvasFile(new Blob([new Uint8Array(await pdf.save())], { type: 'application/pdf' }),
+  await downloadCanvasFile(new Blob([new Uint8Array(await pdf.save())], { type: 'application/pdf' }),
     fileName.replace(/\.pdf$/i, ''), 'pdf', '-annotated')
 }

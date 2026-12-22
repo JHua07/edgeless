@@ -1,8 +1,9 @@
 import { useSync } from '@tldraw/sync'
+import type { UseSyncConnectFn } from '@tldraw/sync'
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Tldraw, useEditor } from 'tldraw'
-import type { TLComponents, TldrawOptions, TLUiOverrides } from 'tldraw'
+import type { ChangeSource, HistoryEntry, TLComponents, TLRecord, TldrawOptions, TLUiOverrides } from 'tldraw'
 import 'tldraw/tldraw.css'
 import './file-shape.css'
 import './canvas-shapes.css'
@@ -17,6 +18,7 @@ import { exportCanvas } from './canvas-export'
 import type { CanvasExport } from './canvas-export'
 import { CanvasInteractionMode, ReadonlyPageMenu } from './canvas-interaction-mode'
 import { CanvasViewportSync } from './canvas-viewport'
+import { CanvasSyncActivity, CanvasSyncSocket } from './canvas-sync-activity'
 import type { CanvasTransferProps } from './canvas-transfer'
 import { shapeUtils, syncedShapeUtils } from './shape-utils'
 import { mindmapShapeVisibility } from './shapes/mindmap/mindmap-actions'
@@ -58,12 +60,13 @@ const options: Partial<TldrawOptions> = {
   },
 }
 
-export type CanvasSyncStatus = 'synced' | 'offline' | 'waiting'
+export type CanvasSyncStatus = 'synced' | 'offline' | 'waiting' | 'saving'
 
 type CanvasProps = CanvasTransferProps & {
   notebookId: string
   restoreGeneration: number
   initialViewport: NotebookViewport | null
+  initialViewportSeq: number
   canvasBackground: CanvasBackground
   readOnly: boolean
   commandTarget: HTMLElement | null
@@ -95,9 +98,11 @@ export default function NotebookCanvas(props: CanvasProps) {
   )
 }
 
-function CanvasSession({ notebookId, restoreGeneration, initialViewport, canvasBackground, readOnly, commandTarget, title,
+function CanvasSession({ notebookId, restoreGeneration, initialViewport, initialViewportSeq, canvasBackground, readOnly, commandTarget, title,
   onUnsyncedRiskChange, onSyncStatusChange, onExportReady, retry, ...transfer }: CanvasProps & { retry: () => void }) {
   const client = useQueryClient()
+  const [pending, setPending] = useState(false)
+  const activity = useRef<CanvasSyncActivity>(null)
   const connectionCheck = useRef<AbortController>(null)
   useEffect(() => () => connectionCheck.current?.abort(), [])
   const checkGeneration = useCallback(async (signal: AbortSignal) => {
@@ -121,9 +126,39 @@ function CanvasSession({ notebookId, restoreGeneration, initialViewport, canvasB
     if (await checkGeneration(controller.signal)) throw new Error('Snapshot restored')
     const uri = new URL(`/ws/notebooks/${encodeURIComponent(notebookId)}`, window.location.href)
     uri.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    return uri.href
-  }, [checkGeneration, notebookId])
-  const store = useSync({ uri: getUri, assets, shapeUtils: syncedShapeUtils })
+    uri.searchParams.set('generation', String(restoreGeneration))
+    return uri
+  }, [checkGeneration, notebookId, restoreGeneration])
+  const connect = useCallback<UseSyncConnectFn>(({ sessionId, storeId }) => {
+    const tracker = new CanvasSyncActivity(hasPending => {
+      onUnsyncedRiskChange(hasPending)
+      setPending(hasPending)
+    })
+    activity.current = tracker
+    return new CanvasSyncSocket(async () => {
+      const uri = await getUri()
+      uri.searchParams.set('sessionId', sessionId)
+      uri.searchParams.set('storeId', storeId)
+      return uri.href
+    }, tracker)
+  }, [getUri, onUnsyncedRiskChange])
+  const store = useSync({ connect, assets, shapeUtils: syncedShapeUtils })
+  const liveStore = store.status === 'synced-remote' ? store.store : undefined
+  useLayoutEffect(() => {
+    if (!liveStore) return
+    const unlisten = liveStore.listen(({ changes }) => activity.current?.record(changes),
+      { scope: 'document', source: 'user' })
+    // This synchronous tldraw 5.7 hook also covers navigation before the batched store listener fires.
+    const storeWithHistory = liveStore as typeof liveStore & {
+      addHistoryInterceptor: (fn: (entry: HistoryEntry<TLRecord>, source: ChangeSource) => void) => () => void
+    }
+    const unwatch = storeWithHistory.addHistoryInterceptor(({ changes }, source) => {
+      if (source !== 'user') return
+      const document = liveStore.filterChangesByScope(changes, 'document')
+      if (document) activity.current?.markLocalEdit(document)
+    })
+    return () => { unlisten(); unwatch() }
+  }, [liveStore])
   const [waitingTooLong, setWaitingTooLong] = useState(false)
 
   useEffect(() => {
@@ -135,17 +170,19 @@ function CanvasSession({ notebookId, restoreGeneration, initialViewport, canvasB
   const synced = store.status === 'synced-remote' && store.connectionStatus === 'online'
   const socketError = store.status === 'error'
   const failed = socketError || (store.status === 'loading' && waitingTooLong)
-  const hasUnsyncedRisk = failed || (store.status === 'synced-remote' && !synced)
-  const syncStatus = synced ? 'synced' : hasUnsyncedRisk ? 'offline' : 'waiting'
+  const offline = failed || (store.status === 'synced-remote' && !synced)
+  const hasUnsyncedRisk = offline || pending
+  const syncStatus = synced ? pending ? 'saving' : 'synced' : offline ? 'offline' : 'waiting'
 
   useLayoutEffect(() => {
     onSyncStatusChange(syncStatus)
     return () => onSyncStatusChange('waiting')
   }, [syncStatus, onSyncStatusChange])
 
+  useLayoutEffect(() => () => onUnsyncedRiskChange(false), [onUnsyncedRiskChange])
   useLayoutEffect(() => {
+    onUnsyncedRiskChange(hasUnsyncedRisk)
     if (!hasUnsyncedRisk) return
-    onUnsyncedRiskChange(true)
     const warnBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault()
       event.returnValue = true
@@ -153,7 +190,6 @@ function CanvasSession({ notebookId, restoreGeneration, initialViewport, canvasB
     window.addEventListener('beforeunload', warnBeforeUnload)
     return () => {
       window.removeEventListener('beforeunload', warnBeforeUnload)
-      onUnsyncedRiskChange(false)
     }
   }, [hasUnsyncedRisk, onUnsyncedRiskChange])
 
@@ -183,7 +219,8 @@ function CanvasSession({ notebookId, restoreGeneration, initialViewport, canvasB
             <Tldraw store={store} shapeUtils={shapeUtils} getShapeVisibility={mindmapShapeVisibility} licenseKey={import.meta.env.VITE_TLDRAW_LICENSE_KEY || undefined}
               locale="zh-cn" maxAssetSize={maxAssetSize} options={options} components={readOnly ? readComponents : editComponents} overrides={overrides}>
               <CanvasInteractionMode readOnly={readOnly} />
-              <CanvasViewportSync notebookId={notebookId} restoreGeneration={restoreGeneration} initialViewport={initialViewport} />
+              <CanvasViewportSync notebookId={notebookId} restoreGeneration={restoreGeneration}
+                initialViewport={initialViewport} initialViewportSeq={initialViewportSeq} />
               <CanvasTransfer {...transfer} commandTarget={commandTarget} />
               <CanvasCommands target={commandTarget} />
               <CanvasExportBridge title={title} onExportReady={onExportReady} />

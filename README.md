@@ -163,7 +163,13 @@ curl -fsS http://127.0.0.1:3100/healthz
 | `ACR_PASSWORD` | ACR 登录凭据 |
 | `VITE_TLDRAW_LICENSE_KEY` | 生产 HTTPS 必需的 tldraw Hobby License 密钥 |
 
-推送 `main`、打 `v*` 标签或手动触发后，工作流会依次执行：全量 `typecheck` 与测试 → 构建 `linux/amd64` 镜像（含 `sharp` 原生 WebP 自检）→ 启动候选容器完成健康检查、首页、登录与双域名隔离四项冒烟 → 验证通过后推送至阿里云 ACR。
+推送 `v*` 版本标签或通过 `workflow_dispatch` 手动触发后，工作流会依次执行全量 `typecheck` 与测试、构建 `linux/amd64` 镜像，再完成健康检查、首页、登录和双域名隔离四项冒烟测试。验证通过后推送镜像至阿里云 ACR。
+
+每次发布都会生成 `sha-*` 镜像标签。基于 Git 版本标签运行时，镜像也会带上对应版本标签（如 `v1.0.0`）。在 `main` 分支手动运行时会更新 `latest`。
+
+## 移动端
+
+本地构建和 GitHub Actions 打包步骤见 [Android APK](mobile/android/README.md) 和 [iOS IPA](mobile/ios/README.md)。
 
 ## 备份与恢复
 

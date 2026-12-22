@@ -150,19 +150,27 @@ export function registerNotebooks(app: FastifyInstance, sync: NotebookSyncManage
   })
 
   app.patch<IdRoute>('/api/notebooks/:id', auth, async (request, reply) => {
-    const data = updateNotebookRequestSchema.parse(request.body)
-    if (data.tags) data.tags = [...new Set(data.tags)]
+    const { expectedGeneration, viewportSeq, viewport, ...fields } = updateNotebookRequestSchema.parse(request.body)
+    if (fields.tags) fields.tags = [...new Set(fields.tags)]
     const { id } = request.params
-    if (state.get(id) !== null) return invalidState(reply, id, 'Cannot edit a trashed notebook')
-    if (!validLinks(data)) return fail(reply, 400, 'INVALID_REQUEST', 'Invalid folder or thumbnail')
-    // Moving or clearing the camera must not reorder notebooks by last edit.
-    const viewportOnly = data.viewport !== undefined && Object.keys(data).length === 1
     const updated = db.$client.transaction(() => {
-      const row = db.update(notebooks).set(viewportOnly ? data : { ...data, updatedAt: Date.now() })
-        .where(and(eq(notebooks.id, id), isNull(notebooks.deletedAt))).returning(metadata).get()
-      if (row && data.title !== undefined) refreshNotebookIndex(db, row.id, row.title)
+      const current = db.select(metadata).from(notebooks).where(eq(notebooks.id, id)).get()
+      if (!current || current.deletedAt !== null) return
+      if (expectedGeneration !== undefined && expectedGeneration !== current.restoreGeneration) return 'stale'
+      if (!validLinks(fields)) return 'invalid'
+      const saveViewport = viewport !== undefined && (viewportSeq === undefined || viewportSeq > current.viewportSeq)
+      const editing = Object.keys(fields).length > 0
+      if (!editing && !saveViewport) return current
+      // Camera movement alone must not reorder notebooks by edit time.
+      const row = db.update(notebooks).set({
+        ...fields, ...(editing && { updatedAt: Date.now() }),
+        ...(saveViewport && { viewport, viewportSeq }),
+      }).where(eq(notebooks.id, id)).returning(metadata).get()
+      if (fields.title !== undefined) refreshNotebookIndex(db, row.id, row.title)
       return row
-    })()
+    }).immediate()
+    if (updated === 'stale') return fail(reply, 409, 'STALE_GENERATION', 'Notebook has been restored')
+    if (updated === 'invalid') return fail(reply, 400, 'INVALID_REQUEST', 'Invalid folder or thumbnail')
     return updated ?? invalidState(reply, id, 'Cannot edit a trashed notebook')
   })
 

@@ -105,7 +105,11 @@ it('upgrades v5 notebooks with a plain background and no saved viewport', async 
   sql.exec(`
     ALTER TABLE notebooks DROP COLUMN canvas_background;
     ALTER TABLE notebooks DROP COLUMN viewport_json;
-    DELETE FROM schema_migrations WHERE version = 6;
+    DROP TABLE token_drop_idempotency;
+    DROP TABLE pending_blob_deletions;
+    ALTER TABLE assets DROP COLUMN last_claimed_at;
+    ALTER TABLE notebooks DROP COLUMN viewport_seq;
+    DELETE FROM schema_migrations WHERE version >= 6;
     INSERT INTO notebooks(id, title, updated_at, restore_generation) VALUES ('legacy', 'Old notes', 123, 2);
   `)
   migrate(sql)

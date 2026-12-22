@@ -1,4 +1,4 @@
-import type { SessionInfo } from '@edgeless/shared'
+import type { ApiTokenInfo, SessionInfo } from '@edgeless/shared'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { KeyRound, LogOut, Monitor, Plus } from 'lucide-react'
 import { useState } from 'react'
@@ -12,6 +12,10 @@ import { UploadExamples } from './features/settings/upload-examples'
 const sessionsKey = ['sessions'] as const
 export const tokensKey = ['tokens'] as const
 const formatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
+const tokenPurposes = {
+  'upload:public': { option: '公开图床上传（PicGo / Typora）', badge: '图床上传' },
+  'drops:write': { option: '中转站投递（iOS 快捷指令 / 脚本）', badge: '中转站投递' },
+} satisfies Record<ApiTokenInfo['scope'], { option: string; badge: string }>
 
 function Time({ value }: { value: number }) {
   const date = new Date(value)
@@ -21,7 +25,7 @@ function Time({ value }: { value: number }) {
 export function Settings({ session, onSignOut, onCreateToken, creatingToken, nameInput }: {
   session: SessionInfo
   onSignOut: () => void
-  onCreateToken: (name: string) => Promise<void>
+  onCreateToken: (name: string, scope: ApiTokenInfo['scope']) => Promise<void>
   creatingToken: boolean
   nameInput: Ref<HTMLInputElement>
 }) {
@@ -29,6 +33,7 @@ export function Settings({ session, onSignOut, onCreateToken, creatingToken, nam
   const sessions = useQuery({ queryKey: sessionsKey, queryFn: ({ signal }) => api.sessions(signal) })
   const tokens = useQuery({ queryKey: tokensKey, queryFn: ({ signal }) => api.tokens(signal) })
   const [name, setName] = useState('')
+  const [scope, setScope] = useState<ApiTokenInfo['scope']>('upload:public')
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<{ area: 'sessions' | 'tokens'; message: string } | null>(null)
   async function run(
@@ -58,7 +63,7 @@ export function Settings({ session, onSignOut, onCreateToken, creatingToken, nam
       return
     }
     void run('tokens', 'create', '创建令牌失败，请重试。', async () => {
-      await onCreateToken(trimmedName)
+      await onCreateToken(trimmedName, scope)
       setName('')
     })
   }
@@ -123,12 +128,18 @@ export function Settings({ session, onSignOut, onCreateToken, creatingToken, nam
       <section className="settings-section" aria-labelledby="tokens-title">
         <div className="section-heading">
           <div className="section-icon"><KeyRound size={19} aria-hidden="true" /></div>
-          <h2 id="tokens-title">图床 API 令牌</h2>
+          <h2 id="tokens-title">API 令牌</h2>
         </div>
         <form className="token-form" onSubmit={submitToken}>
           <label>令牌名称
             <input ref={nameInput} value={name} onChange={event => setName(event.target.value)}
               autoComplete="off" required maxLength={100} placeholder="例如：图片上传脚本" />
+          </label>
+          <label>令牌用途
+            <select value={scope} onChange={event => setScope(event.currentTarget.value as ApiTokenInfo['scope'])}>
+              <option value="upload:public">{tokenPurposes['upload:public'].option}</option>
+              <option value="drops:write">{tokenPurposes['drops:write'].option}</option>
+            </select>
           </label>
           <button type="submit" className="button primary" disabled={busy !== null || creatingToken}>
             <Plus size={16} aria-hidden="true" />{creatingToken ? '正在创建…' : '创建令牌'}
@@ -141,13 +152,14 @@ export function Settings({ session, onSignOut, onCreateToken, creatingToken, nam
             <button className="button" disabled={tokens.isFetching} onClick={() => void tokens.refetch()}>重试</button>
           </div>
         )}
-        {tokens.data?.length === 0 && <p className="muted">暂无图床令牌。</p>}
+        {tokens.data?.length === 0 && <p className="muted">暂无 API 令牌。</p>}
         {!!tokens.data?.length && (
           <ul className="settings-list">
             {tokens.data.map(token => (
               <li className="settings-row" key={token.id}>
                 <div className="row-details">
                   <div className="row-title"><h3>{token.name}</h3>
+                    <span className="badge">{tokenPurposes[token.scope].badge}</span>
                     <span className={token.revokedAt === null ? 'badge active' : 'badge'}>{token.revokedAt === null ? '有效' : '已吊销'}</span>
                   </div>
                   <div className="timestamps">

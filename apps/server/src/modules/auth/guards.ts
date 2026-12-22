@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto'
-import type { FastifyReply, FastifyRequest } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { and, eq, gt, isNull } from 'drizzle-orm'
-import type { ApiTokenInfo, SessionInfo } from '@edgeless/shared'
+import type { ApiTokenScope, ApiTokenInfo, SessionInfo } from '@edgeless/shared'
 import { sessions, apiTokens } from '../../db/schema.js'
 import { fail } from '../../errors.js'
 import { normalizeHostname } from '../../config/env.js'
@@ -74,17 +74,57 @@ export async function requireSession(request: FastifyRequest, reply: FastifyRepl
   request.session = row
 }
 
-export async function requireApiToken(request: FastifyRequest, reply: FastifyReply) {
-  const token = /^Bearer (edg_[\w-]+)$/i.exec(request.headers.authorization ?? '')?.[1]
-  if (!token) return unauthorized(reply)
-  const { db } = request.server
-  const row = db.query.apiTokens.findFirst({
-    columns: { tokenHash: false },
-    where: and(eq(apiTokens.tokenHash, apiTokenDigest(token)), isNull(apiTokens.revokedAt),
-      eq(apiTokens.scope, 'upload:public')),
-  }).sync()
-  if (!row) return unauthorized(reply)
-  row.lastUsedAt = Date.now()
-  db.update(apiTokens).set({ lastUsedAt: row.lastUsedAt }).where(eq(apiTokens.id, row.id)).run()
-  request.apiToken = row
+export interface ApiRateLimit {
+  perIp?: number
+  perToken?: number
+  windowMs?: number
+}
+
+// Shared across both bearer routes, isolated per app. Only admitted timestamps
+// occupy the sliding window. Denials don't extend a client's wait.
+export function apiLimiter(app: FastifyInstance, { perIp = 120, perToken = 60, windowMs = 60_000 }: ApiRateLimit = {}) {
+  if (![perIp, perToken, windowMs].every(value => Number.isSafeInteger(value) && value > 0)) {
+    throw new RangeError('API rate limits and window must be positive integers')
+  }
+  const windows = new Map<string, number[]>()
+  const sweep = setInterval(() => {
+    const cutoff = Date.now() - windowMs
+    for (const [key, hits] of windows) if (hits.at(-1)! <= cutoff) windows.delete(key)
+  }, windowMs).unref()
+  app.addHook('onClose', async () => clearInterval(sweep))
+  return (kind: 'ip' | 'token', id: string, now: number) => {
+    const key = kind + ':' + id
+    const hits = windows.get(key) ?? []
+    while (hits.length && hits[0]! <= now - windowMs) hits.shift()
+    if (hits.length >= (kind === 'ip' ? perIp : perToken)) {
+      return Math.ceil((hits[0]! + windowMs - now) / 1000)
+    }
+    hits.push(now)
+    windows.set(key, hits)
+    return 0
+  }
+}
+
+export function requireApiToken(scope: ApiTokenScope) {
+  return async (request: FastifyRequest, reply: FastifyReply) => {
+    const { db, checkApiLimit } = request.server
+    const now = Date.now()
+    const limited = (seconds: number) =>
+      fail(reply.header('Retry-After', seconds), 429, 'RATE_LIMITED', 'Too many requests')
+    const ipWait = checkApiLimit('ip', request.ip, now)
+    if (ipWait) return limited(ipWait)
+    const token = /^Bearer (edg_[\w-]+)$/i.exec(request.headers.authorization ?? '')?.[1]
+    if (!token) return unauthorized(reply)
+    const row = db.query.apiTokens.findFirst({
+      columns: { tokenHash: false },
+      where: and(eq(apiTokens.tokenHash, apiTokenDigest(token)), isNull(apiTokens.revokedAt)),
+    }).sync()
+    if (!row) return unauthorized(reply)
+    if (row.scope !== scope) return fail(reply, 403, 'FORBIDDEN_SCOPE', 'Insufficient token scope')
+    const tokenWait = checkApiLimit('token', row.id, now)
+    if (tokenWait) return limited(tokenWait)
+    row.lastUsedAt = now
+    db.update(apiTokens).set({ lastUsedAt: now }).where(eq(apiTokens.id, row.id)).run()
+    request.apiToken = row
+  }
 }

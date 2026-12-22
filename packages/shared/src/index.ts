@@ -13,11 +13,13 @@ export const sessionInfoSchema = z.object({
   lastSeenAt: timestamp, expiresAt: timestamp, createdAt: timestamp,
 })
 export const deviceListSchema = z.array(sessionInfoSchema.extend({ isCurrent: z.boolean() }))
-export const apiTokenScopeSchema = z.literal('upload:public')
+export const apiTokenScopeSchema = z.enum(['upload:public', 'drops:write'])
+export type ApiTokenScope = z.infer<typeof apiTokenScopeSchema>
 export const createApiTokenRequestSchema = z.object({
   name: z.string().trim().min(1).max(100),
-  scope: apiTokenScopeSchema.optional(),
+  scope: apiTokenScopeSchema.default('upload:public'),
 })
+export const createTokenRequestSchema = createApiTokenRequestSchema
 export const apiTokenInfoSchema = z.object({
   id, name: z.string(), scope: apiTokenScopeSchema,
   lastUsedAt: timestamp.nullable(), createdAt: timestamp, revokedAt: timestamp.nullable(),
@@ -30,7 +32,7 @@ export type LoginRequest = z.infer<typeof loginRequestSchema>
 export type SessionInfo = z.infer<typeof sessionInfoSchema>
 export type DeviceList = z.infer<typeof deviceListSchema>
 export type ApiTokenInfo = z.infer<typeof apiTokenInfoSchema>
-export type CreateApiTokenRequest = z.infer<typeof createApiTokenRequestSchema>
+export type CreateApiTokenRequest = z.input<typeof createApiTokenRequestSchema>
 export type CreateApiTokenResponse = z.infer<typeof createApiTokenResponseSchema>
 
 export const visibilitySchema = z.enum(['private', 'public'])
@@ -49,8 +51,8 @@ export const folderSchema = z.object({
 })
 export const canvasBackgroundSchema = z.enum(['plain', 'dots', 'grid', 'lines'])
 export const notebookViewportSchema = z.strictObject({
-  x: z.number().finite(),
-  y: z.number().finite(),
+  x: z.number().finite().min(-10_000_000).max(10_000_000),
+  y: z.number().finite().min(-10_000_000).max(10_000_000),
   z: z.number().finite().positive().min(0.02).max(32),
   pageId: z.string().min(1).max(200).optional(),
 })
@@ -59,6 +61,7 @@ export const notebookSchema = z.object({
   id, folderId: id.nullable(), title: notebookTitle, tags,
   pinned: z.boolean(), thumbAssetId: id.nullable(),
   canvasBackground: canvasBackgroundSchema, viewport: notebookViewportSchema.nullable(),
+  viewportSeq: z.number().int().nonnegative().optional(),
   restoreGeneration: z.number().int().nonnegative(),
   updatedAt: timestamp, deletedAt: timestamp.nullable(),
 })
@@ -116,7 +119,10 @@ export const updateNotebookRequestSchema = createNotebookRequestSchema.extend({
   pinned: z.boolean().optional(),
   thumbAssetId: id.nullable().optional(),
   viewport: notebookViewportSchema.nullable().optional(),
-})
+  expectedGeneration: z.number().int().nonnegative().optional(),
+  viewportSeq: z.number().int().nonnegative().optional(),
+}).refine(({ expectedGeneration, viewportSeq, viewport, ...fields }) =>
+  viewport !== undefined || (viewportSeq === undefined && Object.keys(fields).length > 0))
 export const notebookListQuerySchema = z.object({
   view: z.enum(['all', 'pinned', 'trash']).optional(),
   folderId: id.optional(),
@@ -140,6 +146,12 @@ const pageSize = z.coerce.number().int().min(1).max(200).default(50)
 export const dropWithAssetSchema = dropSchema.extend({
   asset: assetSchema.nullable(), fileName: z.string().nullable(), fileSize: bytes.nullable(),
 })
+export const tokenDropReceiptSchema = z.strictObject({
+  seq: z.number().int().positive(), kind: dropKindSchema, status: z.literal('ready'),
+  fileName: z.string().nullable(), fileSize: bytes.nullable(),
+  deduplicated: z.boolean(), createdAt: timestamp,
+})
+export type TokenDropReceipt = z.infer<typeof tokenDropReceiptSchema>
 export const dropInitRequestSchema = z.strictObject({
   clientId: label.max(200), kind: dropKindSchema,
   textContent: z.string().max(200_000).optional(), fileName: fileName.optional(),

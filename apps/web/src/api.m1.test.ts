@@ -97,7 +97,8 @@ it('离开时立即提交排队的焦点，重新打开时使用正在提交的�
   expect(api.updateNotebookViewport(notebook.id, latest, 0, true)).toBe(flushing)
   expect(fetch).toHaveBeenNthCalledWith(2, '/api/notebooks/note-id', expect.objectContaining({
     method: 'PATCH', credentials: 'same-origin', keepalive: true,
-    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ viewport: latest }),
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ viewport: latest, expectedGeneration: 0, viewportSeq: 3 }),
   }))
   await expect(api.notebook(notebook.id)).resolves.toMatchObject({ viewport: latest })
   await expect(api.notebook(notebook.id)).resolves.toMatchObject({ restoreGeneration: 1, viewport: null })
@@ -120,7 +121,7 @@ it('静默处理后台焦点写入失败，普通笔记本更新仍报告未授�
   try {
     const viewport = { x: 20, y: 30, z: 1 }
     await expect(api.updateNotebookViewport(notebook.id, viewport, 0, false)).resolves.toBe(false)
-    await expect(api.updateNotebookViewport(notebook.id, viewport, 0, true)).resolves.toBe(false)
+    await expect(api.updateNotebookViewport(notebook.id, viewport, 0, true)).rejects.toMatchObject({ status: 401 })
     expect(listener).not.toHaveBeenCalled()
     await expect(api.updateNotebook(notebook.id, { canvasBackground: 'dots' })).rejects.toMatchObject({ status: 401 })
     expect(listener).toHaveBeenCalledTimes(1)

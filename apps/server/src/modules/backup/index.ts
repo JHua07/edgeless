@@ -6,7 +6,7 @@ import type { FastifyInstance } from 'fastify'
 import type { BackupItem, BackupStatus } from '@edgeless/shared'
 import { requireSession } from '../auth/guards.js'
 import { fail } from '../../errors.js'
-import { removeAsset } from '../assets/remove.js'
+import { removeAsset, retryBlobDeletions } from '../assets/remove.js'
 import { downloadArchive } from './archive.js'
 
 const day = 86_400_000
@@ -54,10 +54,11 @@ async function databaseBytes(path: string) {
 
 export async function runOrphanAssetGc(app: FastifyInstance, persist = app.persistDirtyRooms, minAgeMs = day) {
   const sql = app.db.$client
+  await retryBlobDeletions(app)
   const cutoff = Date.now() - minAgeMs
   persist()
   const ids = sql.prepare(`
-    SELECT id FROM assets WHERE visibility = 'private' AND MAX(created_at, COALESCE(visibility_changed_at, 0)) <= ?
+    SELECT id FROM assets WHERE visibility = 'private' AND MAX(created_at, COALESCE(visibility_changed_at, 0), COALESCE(last_claimed_at, 0)) <= ?
     AND NOT EXISTS (SELECT 1 FROM asset_refs WHERE asset_id = assets.id)
     AND NOT EXISTS (SELECT 1 FROM snapshot_asset_refs WHERE asset_id = assets.id)
     AND NOT EXISTS (SELECT 1 FROM notebooks WHERE thumb_asset_id = assets.id)

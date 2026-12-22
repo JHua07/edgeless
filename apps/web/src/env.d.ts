@@ -1,4 +1,4 @@
 interface ImportMetaEnv {
-  /** Optional build-time configuration reserved for the M1 canvas. */
+  /** Optional build-time license key for the canvas. */
   readonly VITE_TLDRAW_LICENSE_KEY?: string
 }

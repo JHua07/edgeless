@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module'
 import Fastify from 'fastify'
 import cookie from '@fastify/cookie'
+import websocket from '@fastify/websocket'
 import rateLimit from '@fastify/rate-limit'
 import { ZodError } from 'zod'
 import type { HealthzResponse } from '@edgeless/shared'
@@ -10,6 +11,9 @@ import { LocalDiskStorage, type StorageProvider } from './storage/index.js'
 import { registerAuth } from './modules/auth/index.js'
 import { isolateHosts, registerWeb } from './modules/routing/index.js'
 import { registerImages } from './modules/routing/images.js'
+import { registerAssets } from './modules/assets/index.js'
+import { registerNotebooks } from './modules/notebooks/index.js'
+import { registerSync } from './modules/sync/index.js'
 import { fail } from './errors.js'
 
 const { version } = createRequire(import.meta.url)('../package.json') as { version: string }
@@ -27,6 +31,9 @@ export interface AppOptions {
   env?: Partial<EnvInput>
   adminPasswordHash?: string
   renewalIntervalMs?: number
+  persistDelayMs?: number
+  maxPersistIntervalMs?: number
+  snapshotIntervalMs?: number
   storage?: StorageProvider
 }
 
@@ -36,20 +43,12 @@ export async function buildApp(options: AppOptions = {}) {
     input.ADMIN_PASSWORD_HASH = options.adminPasswordHash
   }
   const env = loadEnv(input)
-  const app = Fastify({ trustProxy: env.TRUST_PROXY })
+  const app = Fastify({ trustProxy: env.TRUST_PROXY, logger: env.NODE_ENV !== 'test' })
   const db = openDatabase(env.DATA_DIR)
   app.addHook('onClose', async () => db.$client.close())
   try {
     const prune = db.$client.prepare('DELETE FROM sessions WHERE expires_at <= ?')
     prune.run(Date.now())
-    const cleanup = setInterval(() => {
-      try {
-        prune.run(Date.now())
-      } catch (error) {
-        app.log.error(error, 'Failed to prune expired sessions')
-      }
-    }, 60 * 60 * 1000).unref()
-    app.addHook('onClose', async () => clearInterval(cleanup))
 
     app.decorate('env', env)
     app.decorate('db', db)
@@ -59,17 +58,32 @@ export async function buildApp(options: AppOptions = {}) {
     app.setErrorHandler((error, request, reply) => {
       if (error instanceof ZodError) return fail(reply, 400, 'INVALID_REQUEST', 'Invalid request')
       const status = (error as { statusCode?: number }).statusCode ?? 500
+      if (status === 413) return fail(reply, 413, 'PAYLOAD_TOO_LARGE', 'Payload too large')
       if (status === 429) return fail(reply, 429, 'RATE_LIMITED', 'Too many requests')
       if (status >= 400 && status < 500) return fail(reply, status, 'BAD_REQUEST', 'Bad request')
       request.log.error(error)
       return fail(reply, 500, 'INTERNAL_ERROR', 'Internal server error')
     })
     await app.register(cookie, { hook: false })
+    // Mark upgrades before host isolation so rejected requests also close their raw socket.
+    await app.register(websocket, { options: { maxPayload: 4 * 1024 * 1024 } })
     isolateHosts(app)
     await app.register(rateLimit, { global: false })
+    const sync = registerSync(app, options)
+    const cleanup = setInterval(() => {
+      try {
+        prune.run(Date.now())
+        sync.pruneInvalidAuthSessions()
+      } catch (error) {
+        app.log.error(error, 'Failed to prune expired sessions')
+      }
+    }, 60 * 60 * 1000).unref()
+    app.addHook('onClose', async () => clearInterval(cleanup))
     app.get('/healthz', async (): Promise<HealthzResponse> => ({ ok: true, version, uptime: process.uptime() }))
-    registerAuth(app)
+    registerAuth(app, sync)
     registerImages(app)
+    await registerAssets(app)
+    registerNotebooks(app, sync)
     await registerWeb(app)
     return app
   } catch (error) {

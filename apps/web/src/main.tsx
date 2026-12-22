@@ -8,7 +8,7 @@ import { Login } from './login'
 import { Shell } from './shell'
 import './styles.css'
 
-const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+const authClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 const authKey = ['auth', 'me'] as const
 
 function App() {
@@ -23,8 +23,7 @@ function App() {
   })
 
   const clearSession = useCallback(() => {
-    void queryClient.cancelQueries()
-    queryClient.removeQueries({ predicate: query => query.queryKey[0] !== authKey[0] })
+    void queryClient.cancelQueries({ queryKey: authKey })
     queryClient.setQueryData(authKey, null)
   }, [queryClient])
 
@@ -65,5 +64,5 @@ function App() {
 }
 
 createRoot(document.getElementById('root')!).render(
-  <StrictMode><QueryClientProvider client={client}><App /></QueryClientProvider></StrictMode>,
+  <StrictMode><QueryClientProvider client={authClient}><App /></QueryClientProvider></StrictMode>,
 )

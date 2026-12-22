@@ -17,7 +17,7 @@ RUN pnpm --filter @edgeless/server build \
     && pnpm --filter @edgeless/server deploy --prod --legacy /prod/server \
     && cd /prod/server \
     && test -f dist/index.js \
-    && node --input-type=module -e "import { realpathSync } from 'node:fs'; const url = import.meta.resolve('@edgeless/shared'); if (!realpathSync(new URL(url)).startsWith('/prod/server/')) process.exit(1); await import(url)"
+    && node --input-type=module -e "import { realpathSync } from 'node:fs'; const url = import.meta.resolve('@edgeless/shared'); if (!realpathSync(new URL(url)).startsWith('/prod/server/')) process.exit(1); await import(url); const { default: sharp } = await import('sharp'); await sharp(Buffer.from([0, 0, 0]), { raw: { width: 1, height: 1, channels: 3 } }).webp().toBuffer()"
 
 FROM node:22-bookworm-slim AS runner
 WORKDIR /app

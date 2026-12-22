@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { and, eq } from 'drizzle-orm'
+import type { Asset } from '@edgeless/shared'
 import { z } from 'zod'
 import { assets, settings } from '../../db/schema.js'
 import { fail, notFound } from '../../errors.js'
@@ -61,34 +62,40 @@ export function registerImages(app: FastifyInstance) {
     }
 
     const { raw, variant } = querySchema.parse(request.query)
-    const preview = asset.previewKey || asset.storageKey
-    const key = raw === '1' || variant === 'raw' ? asset.storageKey
-      : variant === 'thumb' ? asset.thumbKey || preview : preview
-    const file = await app.storage.head(key)
-    if (!file) return notFound(reply)
-
-    const resolved = key === asset.storageKey ? 'raw' : key === asset.previewKey ? 'preview' : 'thumb'
-    const etag = '"' + asset.sha256 + ':' + resolved + '"'
-    reply.header('ETag', etag)
-    if (!reply.hasHeader('Cache-Control')) {
-      reply.header('Cache-Control', 'public, max-age=300, must-revalidate')
-    }
-    const tags = request.headers['if-none-match']?.split(',').map(tag => tag.trim().replace(/^W\//, ''))
-    if (tags?.includes('*') || tags?.includes(etag)) return reply.code(304).send()
-
-    // Derived previews and thumbnails are WebP. Never trust the URL suffix for MIME.
-    const mime = key === asset.storageKey ? asset.mime : 'image/webp'
-    const originalType = asset.mime.split(';')[0]!.trim().toLowerCase()
-    if (!originalType.startsWith('image/') || originalType === 'image/svg+xml') {
-      reply.header('Content-Disposition', 'attachment')
-    }
-    reply.type(mime)
-      .header('Content-Length', file.size)
-      .header('X-Content-Type-Options', 'nosniff')
-      .header('Content-Security-Policy', "default-src 'none'; sandbox")
-    if (request.method === 'HEAD') return reply.send()
-    return reply.send(await app.storage.getStream(key))
+    return serveAssetContent(request, reply, asset, raw === '1' ? 'raw' : variant)
   }
   app.head('/i/:slug', serve)
   app.get('/i/:slug', { exposeHeadRoute: false }, serve)
+}
+
+export async function serveAssetContent(
+  request: FastifyRequest, reply: FastifyReply, asset: Asset, variant: 'raw' | 'preview' | 'thumb',
+) {
+  const app = request.server
+  const preview = asset.previewKey || asset.storageKey
+  const key = variant === 'raw' ? asset.storageKey
+    : variant === 'thumb' ? asset.thumbKey || preview : preview
+  const file = await app.storage.head(key)
+  if (!file) return notFound(reply)
+
+  const resolved = key === asset.storageKey ? 'raw' : key === asset.previewKey ? 'preview' : 'thumb'
+  const etag = '"' + asset.sha256 + ':' + resolved + '"'
+  reply.header('ETag', etag)
+  if (!reply.hasHeader('Cache-Control')) {
+    reply.header('Cache-Control', 'public, max-age=300, must-revalidate')
+  }
+  reply.header('X-Content-Type-Options', 'nosniff')
+    .header('Content-Security-Policy', "default-src 'none'; sandbox")
+  const tags = request.headers['if-none-match']?.split(',').map(tag => tag.trim().replace(/^W\//, ''))
+  if (tags?.includes('*') || tags?.includes(etag)) return reply.code(304).send()
+
+  // Derived previews and thumbnails are WebP. Never trust the URL suffix for MIME.
+  const mime = key === asset.storageKey ? asset.mime : 'image/webp'
+  const originalType = asset.mime.split(';')[0]!.trim().toLowerCase()
+  if (!originalType.startsWith('image/') || originalType === 'image/svg+xml') {
+    reply.header('Content-Disposition', 'attachment')
+  }
+  reply.type(mime).header('Content-Length', file.size)
+  if (request.method === 'HEAD') return reply.send()
+  return app.storage.getStream(key)
 }

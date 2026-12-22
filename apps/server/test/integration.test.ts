@@ -93,6 +93,7 @@ it('boots without a frontend and requires Secure cookies in production', async (
     })
     expect((await attempt({})).statusCode).toBe(403)
     expect((await attempt({ origin: 'http://' + host })).statusCode).toBe(403)
+    expect((await attempt({ origin: 'https://' + host + ':444' })).statusCode).toBe(403)
     expect((await attempt({ origin: 'https://evil.example', referer: 'https://' + host })).statusCode).toBe(403)
     const response = await attempt({ referer: 'https://' + host + '/login' })
     expect(response.statusCode).toBe(200)

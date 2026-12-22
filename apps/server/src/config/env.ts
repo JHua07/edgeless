@@ -52,7 +52,11 @@ const envSchema = z.object({
 
 export function loadEnv(input: Record<string, unknown> = process.env) {
   const env = envSchema.parse(input)
-  return { ...env, APP_SECRET: env.APP_SECRET || randomBytes(32).toString('hex') }
+  // Host routing strips the port, but production origin validation must retain it.
+  const APP_ORIGIN = env.NODE_ENV === 'production'
+    ? new URL('https://' + String(input.APP_DOMAIN).trim()).origin
+    : undefined
+  return { ...env, APP_ORIGIN, APP_SECRET: env.APP_SECRET || randomBytes(32).toString('hex') }
 }
 
 export type Env = ReturnType<typeof loadEnv>

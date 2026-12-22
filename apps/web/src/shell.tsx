@@ -1,33 +1,33 @@
-import type { SessionInfo } from '@edgeless/shared'
-import { useQueryClient } from '@tanstack/react-query'
+import type { NotebookListQuery, SessionInfo } from '@edgeless/shared'
+import { QueryClient, QueryClientProvider, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  Archive, BookOpen, Folder, Images, Inbox, Layers2, PanelLeft, Pin, Plus, Settings2,
+  BookOpen, Images, Inbox, Layers2, PanelLeft, Settings2, X,
 } from 'lucide-react'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import { api } from './api'
+import { NotebookEditor } from './features/notebooks/notebook-editor'
+import { NotebookList } from './features/notebooks/notebook-list'
+import { NotebookNavigation, notebookSections } from './features/notebooks/notebook-navigation'
+import { useFolders, useNotebookCache, useNotebookList } from './features/notebooks/queries'
 import { Settings, tokensKey } from './settings'
 import { TokenDialog } from './token-dialog'
 
-const notebookSections = {
-  all: { label: '全部笔记本', icon: BookOpen, empty: '笔记本功能将在下一阶段开放。' },
-  pinned: { label: '置顶', icon: Pin, empty: '置顶笔记本将显示在这里。' },
-  folders: { label: '文件夹', icon: Folder, empty: '文件夹将显示在这里。' },
-  trash: { label: '回收站', icon: Archive, empty: '移入回收站的笔记本将显示在这里。' },
-} as const
-type NotebookSection = keyof typeof notebookSections
 type View = 'notebooks' | 'gallery' | 'settings' | 'drop'
+type ShellProps = { session: SessionInfo; onSignOut: () => void }
 
 const useLayout = create<{
   sidebarOpen: boolean
   drawerOpen: boolean
   toggleSidebar: () => void
   toggleDrawer: () => void
+  closeDrawer: () => void
 }>()(set => ({
   sidebarOpen: true,
   drawerOpen: false,
   toggleSidebar: () => set(state => ({ sidebarOpen: !state.sidebarOpen })),
   toggleDrawer: () => set(state => ({ drawerOpen: !state.drawerOpen })),
+  closeDrawer: () => set({ drawerOpen: false }),
 }))
 
 const mobileQuery = '(width < 768px)'
@@ -68,30 +68,90 @@ function DropPlaceholder() {
   )
 }
 
-export function Shell({ session, onSignOut }: { session: SessionInfo; onSignOut: () => void }) {
+export function Shell(props: ShellProps) {
+  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }))
+  return <QueryClientProvider client={client}><Workspace {...props} /></QueryClientProvider>
+}
+
+function Workspace({ session, onSignOut }: ShellProps) {
   const client = useQueryClient()
   const mobile = useSyncExternalStore(subscribeMobile, isMobile)
-  const { sidebarOpen, drawerOpen, toggleSidebar, toggleDrawer } = useLayout()
+  const { sidebarOpen, drawerOpen, toggleSidebar, toggleDrawer, closeDrawer } = useLayout()
   const [selected, setSelected] = useState<View | null>(null)
-  const [section, setSection] = useState<NotebookSection>('all')
-  const [notice, setNotice] = useState(0)
+  const [filters, setFilters] = useState<NotebookListQuery>({ view: 'all' })
+  const [notebookId, setNotebookId] = useState<string | null>(null)
   const [createdToken, setCreatedToken] = useState<string | null>(null)
   const [creatingToken, setCreatingToken] = useState(false)
   const nameInput = useRef<HTMLInputElement>(null)
   const mainPane = useRef<HTMLElement>(null)
-  const view = selected === 'drop' && !mobile ? 'notebooks' : selected ?? (mobile ? 'drop' : 'notebooks')
-  const notebook = notebookSections[section]
-  const title = { notebooks: notebook.label, gallery: '图库', settings: '设置', drop: '中转站' }[view]
+  const drawerToggleRef = useRef<HTMLButtonElement>(null)
+  const hasUnsyncedRisk = useRef(false)
+  const onUnsyncedRiskChange = useCallback((hasRisk: boolean) => {
+    hasUnsyncedRisk.current = hasRisk
+  }, [])
+  const dismissDrawer = useCallback(() => {
+    closeDrawer()
+    drawerToggleRef.current?.focus()
+  }, [closeDrawer])
 
   useEffect(() => {
-    if (!notice) return
-    const timer = window.setTimeout(() => setNotice(0), 3500)
-    return () => window.clearTimeout(timer)
-  }, [notice])
+    if (mobile || !drawerOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) dismissDrawer()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [mobile, drawerOpen, dismissDrawer])
+  const view = selected === 'drop' && !mobile ? 'notebooks' : selected ?? (mobile ? 'drop' : 'notebooks')
+  const showNotebooks = view === 'notebooks'
+  const editorId = showNotebooks ? notebookId : null
+  const foldersQuery = useFolders(showNotebooks || (!mobile && sidebarOpen))
+  const folders = foldersQuery.data ?? []
+  const list = useNotebookList(filters, showNotebooks)
+  const cache = useNotebookCache()
+  const activeFolder = folders.find(folder => folder.id === filters.folderId)
+  const section = notebookSections.find(item => item.view === filters.view)
+  const listTitle = activeFolder?.name ?? section?.label ?? '笔记本'
+  const title = { notebooks: listTitle, gallery: '图库', settings: '设置', drop: '中转站' }[view]
+  const createNotebook = useMutation({
+    mutationFn: () => api.createNotebook({ folderId: filters.folderId, tags: filters.tag ? [filters.tag] : undefined }),
+    onSuccess: async notebook => {
+      await cache.save(notebook)
+      if (openNotebook(notebook.id)) setFilters(current => ({ ...current, view: 'all' }))
+    },
+  })
 
-  function selectNotebook(next: NotebookSection) {
-    setSection(next)
+  function confirmLeavingCanvas() {
+    return !hasUnsyncedRisk.current
+      || window.confirm('当前画布已断开连接，离开可能会丢失未同步的更改，确定离开吗？')
+  }
+
+  function confirmRemove(id: string) {
+    return id !== editorId || confirmLeavingCanvas()
+  }
+
+  function selectView(next: View) {
+    if (next === view || !confirmLeavingCanvas()) return
+    if (mobile) setNotebookId(null)
+    setSelected(next)
+  }
+
+  function selectFilters(next: NotebookListQuery) {
+    if (!confirmLeavingCanvas()) return
+    setFilters(next)
+    setNotebookId(null)
     setSelected('notebooks')
+  }
+
+  function openNotebook(id: string) {
+    if (id === editorId || !confirmLeavingCanvas()) return false
+    setNotebookId(id)
+    setSelected('notebooks')
+    return true
+  }
+
+  function closeRemovedNotebook(id: string) {
+    setNotebookId(current => current === id ? null : current)
   }
 
   async function createToken(name: string) {
@@ -105,26 +165,43 @@ export function Shell({ session, onSignOut }: { session: SessionInfo; onSignOut:
     }
   }
 
+  const filtersNav = <NotebookNavigation filters={filters} folders={folders} active={showNotebooks}
+    setFilters={selectFilters} onCreate={() => createNotebook.mutate()} creating={createNotebook.isPending}
+    createFailed={createNotebook.isError} foldersFailed={foldersQuery.isError}
+    retryFolders={() => void foldersQuery.refetch()} />
+  const sidebarToggle = !mobile && (
+    <button className="icon-button" aria-label={sidebarOpen ? '收起侧栏' : '展开侧栏'}
+      aria-expanded={sidebarOpen} aria-controls={sidebarOpen ? 'workspace-sidebar' : undefined} onClick={toggleSidebar}>
+      <PanelLeft size={19} aria-hidden="true" />
+    </button>
+  )
+  const drawerToggle = !mobile && (
+    <button ref={drawerToggleRef} className="button drawer-toggle" aria-expanded={drawerOpen}
+      aria-controls={drawerOpen ? 'drop-drawer' : undefined} onClick={toggleDrawer}>
+      <Inbox size={17} aria-hidden="true" />中转站
+    </button>
+  )
+  const emptyMessage = filters.view === 'trash' ? '回收站为空。'
+    : filters.view === 'pinned' ? '暂无符合条件的置顶笔记本。' : '暂无符合条件的笔记本。'
+  const listFeedback = list.isPending ? <p className="muted" role="status">正在加载笔记本…</p>
+    : list.isError ? <button className="button" onClick={() => void list.refetch()}>重新加载笔记本</button> : null
+
   return (
     <div className="workspace">
       {!mobile && sidebarOpen && (
         <aside className="sidebar" id="workspace-sidebar">
           <div className="brand"><span className="brand-icon"><Layers2 size={18} aria-hidden="true" /></span>Edgeless</div>
-          <button className="button primary" onClick={() => setNotice(value => value + 1)}>
-            <Plus size={17} aria-hidden="true" />新建笔记本
-          </button>
+          {filtersNav}
+          {showNotebooks && <section className="sidebar-notebooks" aria-label="笔记本列表">
+            {listFeedback ?? <NotebookList notebooks={list.data ?? []} folders={folders} compact selected={editorId}
+              onOpen={openNotebook} onRemove={closeRemovedNotebook} confirmRemove={confirmRemove} emptyMessage={emptyMessage} />}
+          </section>}
           <nav className="side-nav" aria-label="工作区">
-            {Object.entries(notebookSections).map(([key, { label, icon: Icon }]) => (
-              <button className="nav-item" key={key} aria-current={view === 'notebooks' && key === section ? 'page' : undefined}
-                onClick={() => selectNotebook(key as NotebookSection)}>
-                <Icon size={17} aria-hidden="true" />{label}
-              </button>
-            ))}
             <div className="sidebar-footer">
-              <button className="nav-item" aria-current={view === 'gallery' ? 'page' : undefined} onClick={() => setSelected('gallery')}>
+              <button className="nav-item" aria-current={view === 'gallery' ? 'page' : undefined} onClick={() => selectView('gallery')}>
                 <Images size={17} aria-hidden="true" />图库
               </button>
-              <button className="nav-item" aria-current={view === 'settings' ? 'page' : undefined} onClick={() => setSelected('settings')}>
+              <button className="nav-item" aria-current={view === 'settings' ? 'page' : undefined} onClick={() => selectView('settings')}>
                 <Settings2 size={17} aria-hidden="true" />设置
               </button>
             </div>
@@ -132,28 +209,24 @@ export function Shell({ session, onSignOut }: { session: SessionInfo; onSignOut:
         </aside>
       )}
       <div className="workspace-content">
-        <header className="topbar">
-          {!mobile && (
-            <button className="icon-button" aria-label={sidebarOpen ? '收起侧栏' : '展开侧栏'}
-              aria-expanded={sidebarOpen} aria-controls={sidebarOpen ? 'workspace-sidebar' : undefined} onClick={toggleSidebar}>
-              <PanelLeft size={19} aria-hidden="true" />
-            </button>
-          )}
-          <h1>{title}</h1>
-          {mobile ? (
-            <button className="icon-button" aria-label="设置" aria-pressed={view === 'settings'} onClick={() => setSelected('settings')}>
-              <Settings2 size={21} aria-hidden="true" />
-            </button>
-          ) : (
-            <button className="button drawer-toggle" aria-expanded={drawerOpen}
-              aria-controls={drawerOpen ? 'drop-drawer' : undefined} onClick={toggleDrawer}>
-              <Inbox size={17} aria-hidden="true" />中转站
-            </button>
-          )}
-        </header>
+        {!editorId && <header className="topbar">
+          {sidebarToggle}
+          <h1>{title}{showNotebooks && filters.tag && <span className="badge active">#{filters.tag}</span>}</h1>
+          {mobile ? <button className="icon-button" aria-label="设置" aria-pressed={view === 'settings'} onClick={() => selectView('settings')}>
+            <Settings2 size={21} aria-hidden="true" />
+          </button> : drawerToggle}
+        </header>}
         <div className="workspace-body">
-          <main ref={mainPane} tabIndex={-1} className={view === 'settings' ? 'main-pane settings-pane' : 'main-pane placeholder-pane'}>
-            {view === 'notebooks' && <EmptyState icon={notebook.icon} title={section === 'all' ? '画布即将开放' : notebook.label}>{notebook.empty}</EmptyState>}
+          <main ref={mainPane} tabIndex={-1} className={`main-pane ${editorId ? 'editor-pane' : showNotebooks ? 'notebooks-pane'
+            : view === 'settings' ? 'settings-pane' : 'placeholder-pane'}`}>
+            {editorId && <NotebookEditor key={editorId} id={editorId} folders={folders} leading={sidebarToggle} trailing={drawerToggle}
+              onBack={() => { if (confirmLeavingCanvas()) setNotebookId(null) }} onRemove={closeRemovedNotebook}
+              confirmRemove={confirmRemove} onUnsyncedRiskChange={onUnsyncedRiskChange} />}
+            {showNotebooks && !editorId && <>
+              {(mobile || !sidebarOpen) && filtersNav}
+              {listFeedback ?? <NotebookList notebooks={list.data ?? []} folders={folders} onOpen={openNotebook}
+                onRemove={closeRemovedNotebook} emptyMessage={emptyMessage} />}
+            </>}
             {view === 'gallery' && <EmptyState icon={Images} title="图库即将开放">这里将用于查看和管理图床中的图片。</EmptyState>}
             {view === 'drop' && <DropPlaceholder />}
             {view === 'settings' && (
@@ -163,21 +236,26 @@ export function Shell({ session, onSignOut }: { session: SessionInfo; onSignOut:
           </main>
           {!mobile && drawerOpen && (
             <aside className="drawer" id="drop-drawer" aria-label="中转站">
+              <header className="drawer-header">
+                <h2>中转站</h2>
+                <button type="button" className="icon-button" aria-label="关闭中转站" onClick={dismissDrawer}>
+                  <X size={19} aria-hidden="true" />
+                </button>
+              </header>
               <DropPlaceholder />
             </aside>
           )}
         </div>
-        {mobile && (
+        {mobile && !editorId && (
           <nav className="tab-bar" aria-label="工作区">
             {mobileTabs.map(({ view: tab, label, icon: Icon }) => (
-              <button key={tab} aria-current={view === tab ? 'page' : undefined} onClick={() => setSelected(tab)}>
+              <button key={tab} aria-current={view === tab ? 'page' : undefined} onClick={() => selectView(tab)}>
                 <Icon size={21} aria-hidden="true" />{label}
               </button>
             ))}
           </nav>
         )}
       </div>
-      {notice > 0 && <div className="toast" role="status">新建笔记本功能将在画布开放后可用。</div>}
       {createdToken !== null && (
         <TokenDialog token={createdToken} onClose={() => setCreatedToken(null)}
           restoreFocus={() => (nameInput.current ?? mainPane.current)?.focus()} />

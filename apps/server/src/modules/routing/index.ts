@@ -42,7 +42,8 @@ export async function registerWeb(app: FastifyInstance) {
   app.setNotFoundHandler((request, reply) => {
     if (hasWeb && request.method === 'GET' &&
         !reserved.test(request.url.split('?')[0]!)) {
-      return reply.sendFile('index.html')
+      reply.sendFile('index.html')
+      return
     }
     return notFound(reply)
   })

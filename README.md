@@ -86,6 +86,8 @@ Compose 默认通过 `TRUST_PROXY` 信任回环、链路本地和私有网络地
 | `ACR_NAMESPACE` | ACR 命名空间，例如 `<your-namespace>` |
 | `ACR_USERNAME` | ACR 登录用户名 |
 | `ACR_PASSWORD` | ACR 登录凭据 |
-| `VITE_TLDRAW_LICENSE_KEY` | 可选，tldraw 前端许可证。Vite 会将其写入浏览器可下载的前端产物 |
+| `VITE_TLDRAW_LICENSE_KEY` | 生产 HTTPS 部署必需的 tldraw 前端许可证密钥。Vite 会将其写入浏览器可下载的前端产物 |
+
+非商业项目可向 tldraw 申请免费的 Hobby License。本地通过 `http://localhost` 或其他 HTTP 回环地址开发时无需设置许可证密钥。自行构建镜像时，通过 Docker 构建参数传入 `VITE_TLDRAW_LICENSE_KEY`，并使用新镜像重新部署。生产 HTTPS 环境缺少密钥时，画布会在 5 秒后隐藏。
 
 工作流在推送 `main`、推送 `v*` 标签或手动触发时发布 `linux/amd64` 镜像。类型检查和测试通过后，工作流构建候选镜像，并在推送前验证健康检查、前端首页、登录 Cookie 和图片域名隔离。每次发布都有提交标签，`main` 同时更新 `latest`，版本标签推送同时发布对应版本。部署时可通过 `EDGELESS_IMAGE` 指定版本。

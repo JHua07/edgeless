@@ -31,12 +31,13 @@ function validOrigin(request: FastifyRequest) {
   const url = URL.parse(source)
   if (!url || url.username || url.password) return false
   if (origin !== undefined && (url.pathname !== '/' || url.search || url.hash)) return false
-  if (url.protocol !== 'https:' && !(NODE_ENV !== 'production' && url.protocol === 'http:')) return false
+  if (NODE_ENV === 'production') return url.origin === request.server.env.APP_ORIGIN && url.protocol === 'https:'
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return false
   return normalizeHostname(url.hostname) === (APP_DOMAIN ?? normalizeHostname(request.host))
 }
 
 export async function requireOrigin(request: FastifyRequest, reply: FastifyReply) {
-  if (mutations.has(request.method) && !validOrigin(request)) {
+  if ((request.ws || mutations.has(request.method)) && !validOrigin(request)) {
     return fail(reply, 403, 'FORBIDDEN_ORIGIN', 'Invalid request origin')
   }
 }

@@ -6,6 +6,7 @@ import type { ApiTokenInfo, SessionInfo } from '@edgeless/shared'
 import { sessions, apiTokens } from '../../db/schema.js'
 import { fail, notFound } from '../../errors.js'
 import { verifyPassword } from './password.js'
+import type { NotebookSyncManager } from '../sync/index.js'
 import {
   apiTokenDigest, generateToken, lifetimeSeconds, requireOrigin, requireSession, sessionCookie, sessionDigest,
 } from './guards.js'
@@ -14,7 +15,7 @@ export { requireApiToken, requireSession } from './guards.js'
 
 type IdRoute = { Params: { id: string } }
 
-export function registerAuth(app: FastifyInstance) {
+export function registerAuth(app: FastifyInstance, sync: NotebookSyncManager) {
   const { db } = app
   const protectedRoute = { onRequest: requireSession }
   app.decorateRequest('session', null)
@@ -43,6 +44,7 @@ export function registerAuth(app: FastifyInstance) {
   app.get('/api/auth/me', protectedRoute, async request => request.session)
   app.post('/api/auth/logout', protectedRoute, async (request, reply) => {
     db.delete(sessions).where(eq(sessions.id, request.session!.id)).run()
+    sync.disconnectAuthSession(request.session!.id)
     sessionCookie(request, reply, '')
     return reply.code(204).send()
   })
@@ -56,6 +58,7 @@ export function registerAuth(app: FastifyInstance) {
   app.delete<IdRoute>('/api/auth/sessions/:id', protectedRoute, async (request, reply) => {
     const { id } = request.params
     if (!db.delete(sessions).where(eq(sessions.id, id)).run().changes) return notFound(reply)
+    sync.disconnectAuthSession(id)
     if (id === request.session!.id) sessionCookie(request, reply, '')
     return reply.code(204).send()
   })

@@ -1,16 +1,32 @@
-import { EDGELESS_FILE_SHAPE_TYPE } from '@edgeless/shared'
+import { EDGELESS_FILE_SHAPE_TYPE, EDGELESS_LINK_SHAPE_TYPE, EDGELESS_MARKDOWN_SHAPE_TYPE, EDGELESS_MINDMAP_SHAPE_TYPE } from '@edgeless/shared'
 import { createShapeId, createTLSchema, createTLSchemaFromUtils, createTLStore, defaultShapeSchemas, Editor, HistoryManager, PageRecordType, T } from 'tldraw'
 import type { TLShape, TLHistoryBatchOptions } from 'tldraw'
 import { expect, it } from 'vitest'
-import { completeFileCard, EdgelessFileShapeUtil, syncedShapeUtils } from './edgeless-file-shape'
+import { completeFileCard, EdgelessFileShapeUtil } from './edgeless-file-shape'
+import { syncedShapeUtils } from './shape-utils'
+import { EdgelessLinkShapeUtil } from './shapes/link-card/link-shape'
+import { EdgelessMarkdownShapeUtil } from './shapes/markdown/markdown-shape'
+import { EdgelessMindmapShapeUtil } from './shapes/mindmap/mindmap-shape'
 
-it('画布同步保留内置形状迁移并接受服务端文件卡片属性', () => {
+it('画布同步保留内置形状迁移，四种自定义形状与服务端验证规则一致', () => {
   const client = createTLSchemaFromUtils({ shapeUtils: syncedShapeUtils })
   const serverProps = {
     w: T.number, h: T.number, assetId: T.string.nullable(), fileName: T.string, mime: T.string,
     size: T.number, status: T.literalEnum('uploading', 'ready', 'failed'), progress: T.number,
   }
-  const server = createTLSchema({ shapes: { ...defaultShapeSchemas, [EDGELESS_FILE_SHAPE_TYPE]: { props: serverProps } } })
+  const server = createTLSchema({ shapes: {
+    ...defaultShapeSchemas,
+    [EDGELESS_FILE_SHAPE_TYPE]: { props: serverProps },
+    [EDGELESS_MINDMAP_SHAPE_TYPE]: { props: {
+      w: T.number, h: T.number, text: T.string, treeId: T.string, parentId: T.string.nullable(),
+      side: T.literalEnum('root', 'left', 'right'), collapsed: T.boolean, order: T.number, color: T.string,
+    } },
+    [EDGELESS_MARKDOWN_SHAPE_TYPE]: { props: { w: T.number, h: T.number, title: T.string, content: T.string } },
+    [EDGELESS_LINK_SHAPE_TYPE]: { props: {
+      w: T.number, h: T.number, url: T.string, title: T.string, description: T.string, siteName: T.string,
+      imageAssetId: T.string.nullable(), faviconUrl: T.string, status: T.literalEnum('loading', 'ready', 'fallback'),
+    } },
+  } })
   expect(client.serialize()).toEqual(server.serialize())
 
   const shape = {
@@ -21,6 +37,21 @@ it('画布同步保留内置形状迁移并接受服务端文件卡片属性', (
   expect(client.types.shape.validate(shape)).toEqual(shape)
   expect(server.types.shape.validate({ ...shape, props: EdgelessFileShapeUtil.prototype.getDefaultProps() })).toBeDefined()
   expect(() => client.types.shape.validate({ ...shape, props: { ...shape.props, status: 'unknown' } })).toThrow()
+
+  const examples = [
+    [EdgelessMindmapShapeUtil, { side: 'unknown', parentId: 12 }],
+    [EdgelessMarkdownShapeUtil, { content: null }],
+    [EdgelessLinkShapeUtil, { status: 'unknown', imageAssetId: 12 }],
+  ] as const
+  for (const [util, invalid] of examples) {
+    const record = { ...shape, type: util.type, props: util.prototype.getDefaultProps() }
+    for (const schema of [client, server]) {
+      expect(schema.types.shape.validate(record)).toEqual(record)
+      for (const [field, value] of Object.entries(invalid)) {
+        expect(() => schema.types.shape.validate({ ...record, props: { ...record.props, [field]: value } })).toThrow()
+      }
+    }
+  }
 })
 
 it('撤销移除已上传的文件卡片，重做恢复带资源 ID 的就绪卡片', () => {

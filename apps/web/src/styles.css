@@ -284,12 +284,29 @@ body { margin: 0; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
 .action-error, .dialog .action-error { color: var(--error); font-size: .8rem; }
 .editor-pane { display: flex; flex-direction: column; overflow: hidden; }
-.editor-topbar { gap: 6px; }
+.editor-topbar { gap: 6px; flex-wrap: wrap; }
 .editor-topbar > h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .editor-title { flex: 1; min-width: 0; }
 .editor-title input { height: 37px; background: transparent; border-color: transparent; font-weight: 650; text-overflow: ellipsis; }
 .editor-title input:hover, .editor-title input:focus { border-color: var(--line); }
 .editor-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.canvas-command-bar { display: flex; flex: 0 0 100%; flex-wrap: wrap; gap: 5px; }
+.canvas-command-bar:empty { display: none; }
+.canvas-export-menu { position: relative; }
+.canvas-export-menu summary { width: max-content; list-style: none; cursor: pointer; }
+.canvas-export-menu summary::-webkit-details-marker { display: none; }
+.canvas-export-options { position: absolute; z-index: 3; top: calc(100% + 5px); left: 0; display: grid; gap: 4px;
+  min-width: 106px; padding: 5px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+.canvas-link-dialog, .snapshot-list { display: grid; gap: 10px; }
+.snapshot-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 12px 0; }
+.snapshot-form label { flex: 1; min-width: 150px; }
+.snapshot-form .button { min-height: 42px; }
+.snapshot-list { list-style: none; padding: 0; margin-bottom: 12px !important; }
+.snapshot-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.snapshot-list li > div { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.snapshot-list time { color: var(--muted); font-size: .76rem; }
+.dialog .snapshot-feedback { color: var(--accent); }
 .sync-status { display: inline-flex; align-items: center; gap: 5px; color: #87580e; font-size: .75rem; }
 .sync-status::before { content: ''; flex: 0 0 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .sync-status[data-status=synced] { color: #25834f; }

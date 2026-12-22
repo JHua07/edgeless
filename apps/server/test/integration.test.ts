@@ -119,10 +119,12 @@ it('serves health and initializes WAL, FTS5 and all metadata tables idempotently
     { version: 2, name: '0002_indexes_and_checks' },
     { version: 3, name: '0003_m2_drop_meta' },
     { version: 4, name: '0004_m2_asset_visibility_ts' },
+    { version: 5, name: '0005_m3_snapshot_refs_and_gen' },
   ])
   const indexes = sqlite.prepare("SELECT name FROM sqlite_master WHERE type='index'").pluck().all()
   expect(indexes).toEqual(expect.arrayContaining([
     'idx_notebook_snapshots_notebook_created', 'idx_asset_refs_target', 'idx_sessions_expires_at', 'idx_drops_created_at',
+    'idx_snapshot_asset_refs_asset',
   ]))
   const drop = sqlite.prepare("INSERT INTO drops(client_id, kind, status, created_at) VALUES ('a', ?, ?, 1)")
   expect(() => drop.run('invalid', 'ready')).toThrow(/CHECK constraint failed/)
@@ -134,6 +136,7 @@ it('serves health and initializes WAL, FTS5 and all metadata tables idempotently
   const names = sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").pluck().all()
   expect(names).toEqual(expect.arrayContaining([
     'folders', 'notebooks', 'notebook_snapshots', 'assets', 'asset_refs', 'drops',
+    'snapshot_asset_refs',
     'sessions', 'api_tokens', 'settings', 'notebooks_fts', 'drops_fts',
   ]))
   sqlite.exec("INSERT INTO notebooks_fts VALUES ('a', 'title', 'canvas')")

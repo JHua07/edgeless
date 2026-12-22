@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3'
+import { documentAssetIds, insertSnapshotRefs, readSnapshot } from '../modules/sync/snapshot-assets.js'
 
 const migrations = [
   {
@@ -111,6 +112,30 @@ const migrations = [
       UPDATE drops SET text_content = NULL, file_name = NULL, asset_id = NULL WHERE deleted_at IS NOT NULL;
     `,
   },
+  {
+    version: 5,
+    name: '0005_m3_snapshot_refs_and_gen',
+    sql: `
+      CREATE TABLE snapshot_asset_refs (
+        snapshot_id INTEGER NOT NULL REFERENCES notebook_snapshots(id) ON DELETE CASCADE,
+        asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+        PRIMARY KEY (snapshot_id, asset_id)
+      );
+      CREATE INDEX idx_snapshot_asset_refs_asset ON snapshot_asset_refs(asset_id);
+      ALTER TABLE notebooks ADD COLUMN restore_generation INTEGER NOT NULL DEFAULT 0;
+    `,
+    backfill(sqlite: Database.Database) {
+      // Read one blob at a time, without holding an active SQLite iterator across writes.
+      const next = sqlite.prepare('SELECT id, doc_state FROM notebook_snapshots WHERE id > ? ORDER BY id LIMIT 1')
+      let cursor = 0
+      for (;;) {
+        const row = next.get(cursor) as { id: number, doc_state: Buffer } | undefined
+        if (!row) break
+        insertSnapshotRefs(sqlite, row.id, documentAssetIds(readSnapshot(row.doc_state)))
+        cursor = row.id
+      }
+    },
+  },
 ]
 
 export function migrate(sqlite: Database.Database) {
@@ -122,9 +147,10 @@ export function migrate(sqlite: Database.Database) {
     `)
     const applied = sqlite.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
     const record = sqlite.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)')
-    for (const { version, name, sql } of migrations) {
+    for (const { version, name, sql, backfill } of migrations) {
       if (applied.get(version)) continue
       sqlite.exec(sql)
+      backfill?.(sqlite)
       record.run(version, name, Date.now())
     }
   }).immediate()

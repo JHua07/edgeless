@@ -17,6 +17,8 @@ import {
   notebookListQuerySchema,
   notebookListSchema,
   notebookSchema,
+  notebookSnapshotListSchema, notebookSnapshotSchema, createSnapshotRequestSchema, restoreSnapshotResponseSchema,
+  unfurlRequestSchema, unfurlResponseSchema,
   sessionInfoSchema,
   updateFolderRequestSchema,
   updateNotebookRequestSchema,
@@ -27,6 +29,7 @@ import type {
   UpdateAppSettingsRequest, UpdateAssetRequest, UpdateDropRequest,
   Asset, AssetUploadResponse, CreateApiTokenRequest, CreateFolderRequest, CreateNotebookRequest,
   Folder, LoginRequest, Notebook, NotebookListQuery, UpdateFolderRequest, UpdateNotebookRequest,
+  CreateSnapshotRequest, NotebookSnapshot, RestoreSnapshotResponse, UnfurlRequest, UnfurlResponse,
 } from '@edgeless/shared'
 
 export class HttpError extends Error {
@@ -196,6 +199,14 @@ export const api = {
     request(`${resource('notebooks', id)}${permanent ? '?permanent=1' : ''}`, { method: 'DELETE' }),
   restoreNotebook: (id: string): Promise<Notebook> =>
     read(`${resource('notebooks', id)}/restore`, notebookSchema, { method: 'POST' }),
+  snapshots: (notebookId: string, signal?: AbortSignal): Promise<NotebookSnapshot[]> =>
+    read(`${resource('notebooks', notebookId)}/snapshots`, notebookSnapshotListSchema, { signal }),
+  createSnapshot: (notebookId: string, body: CreateSnapshotRequest = {}): Promise<NotebookSnapshot> =>
+    read(`${resource('notebooks', notebookId)}/snapshots`, notebookSnapshotSchema, json(createSnapshotRequestSchema.parse(body))),
+  restoreSnapshot: (notebookId: string, snapshotId: number): Promise<RestoreSnapshotResponse> =>
+    read(`${resource('notebooks', notebookId)}/snapshots/${snapshotId}/restore`, restoreSnapshotResponseSchema, { method: 'POST' }),
+  unfurl: (url: UnfurlRequest['url'], signal?: AbortSignal): Promise<UnfurlResponse> =>
+    read('/api/unfurl', unfurlResponseSchema, { ...json(unfurlRequestSchema.parse({ url })), signal }),
   async assetByHash(sha256: string, signal?: AbortSignal): Promise<Asset | null> {
     try {
       return await read(resource('assets/hash', sha256), assetSchema, { signal })

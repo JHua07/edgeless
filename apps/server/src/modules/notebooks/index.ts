@@ -2,25 +2,45 @@ import { randomUUID } from 'node:crypto'
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { and, desc, eq, getTableColumns, isNull, isNotNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { DEFAULT_INITIAL_SNAPSHOT, TLSocketRoom } from '@tldraw/sync-core'
+import type { TLRecord } from '@tldraw/tlschema'
 import {
+  createSnapshotRequestSchema,
   createFolderRequestSchema, updateFolderRequestSchema, createNotebookRequestSchema,
   updateNotebookRequestSchema, notebookListQuerySchema, type UpdateNotebookRequest,
 } from '@edgeless/shared'
-import { assets, folders, notebooks } from '../../db/schema.js'
+import { assets, folders, notebooks, notebookSnapshots } from '../../db/schema.js'
 import { fail, notFound } from '../../errors.js'
 import { requireSession } from '../auth/guards.js'
-import type { NotebookSyncManager } from '../sync/index.js'
+import { createCanvasSchema, type NotebookSyncManager } from '../sync/index.js'
+import { applyRestoredSnapshot, insertSnapshot } from '../sync/persist.js'
+import { documentAssetIds, readSnapshot } from '../sync/snapshot-assets.js'
+import { validatedRoom } from '../sync/validate.js'
 import { refreshNotebookIndex } from './fts.js'
 
 type IdRoute = { Params: { id: string } }
 const { docState, ...metadata } = getTableColumns(notebooks)
 const deleteQuery = z.object({ permanent: z.enum(['0', '1']).optional() })
+const { docState: snapshotState, ...snapshotMetadata } = getTableColumns(notebookSnapshots)
+const canvasSchema = createCanvasSchema()
+
+function validSnapshot(bytes: Buffer) {
+  try {
+    const { room, snapshot } = validatedRoom(bytes, canvasSchema, initialSnapshot =>
+      new TLSocketRoom<TLRecord>({ schema: canvasSchema, initialSnapshot }))
+    room.close()
+    return snapshot
+  } catch {
+    return undefined
+  }
+}
 
 export function registerNotebooks(app: FastifyInstance, sync: NotebookSyncManager) {
   const { db } = app
   const auth = { onRequest: requireSession }
   const folder = (id: string) => db.select().from(folders).where(eq(folders.id, id)).get()
   const state = db.$client.prepare('SELECT deleted_at FROM notebooks WHERE id = ?').pluck()
+  const document = db.$client.prepare('SELECT doc_state FROM notebooks WHERE id = ?').pluck()
   function invalidState(reply: FastifyReply, id: string, message: string) {
     return state.get(id) === undefined ? notFound(reply) : fail(reply, 409, 'INVALID_STATE', message)
   }
@@ -77,6 +97,57 @@ export function registerNotebooks(app: FastifyInstance, sync: NotebookSyncManage
 
   app.get<IdRoute>('/api/notebooks/:id', auth, async (request, reply) =>
     db.select(metadata).from(notebooks).where(eq(notebooks.id, request.params.id)).get() ?? notFound(reply))
+
+  const history = '/api/notebooks/:id/snapshots'
+  app.get<IdRoute>(history, auth, async (request, reply) => {
+    const { id } = request.params
+    if (state.get(id) === undefined) return notFound(reply)
+    return db.select(snapshotMetadata).from(notebookSnapshots).where(eq(notebookSnapshots.notebookId, id))
+      .orderBy(desc(notebookSnapshots.createdAt), desc(notebookSnapshots.id)).all()
+  })
+
+  app.post<IdRoute>(history, auth, async (request, reply) => {
+    const { id } = request.params
+    if (state.get(id) !== null) return invalidState(reply, id, 'Cannot snapshot a trashed notebook')
+    const { label } = createSnapshotRequestSchema.parse(request.body === undefined ? {} : request.body)
+    sync.flushNotebookRoom(id)
+    const created = db.$client.transaction(() => {
+      const current = document.get(id) as Buffer | null
+      const bytes = current?.length ? current : Buffer.from(JSON.stringify(DEFAULT_INITIAL_SNAPSHOT))
+      return insertSnapshot(db, id, bytes, label ? 'manual:' + label : 'manual')
+    }).immediate()
+    return reply.code(201).send(created)
+  })
+
+  app.post<{ Params: { id: string, snapshotId: string } }>(history + '/:snapshotId/restore', auth, async (request, reply) => {
+    const { id, snapshotId } = request.params
+    if (state.get(id) !== null) return invalidState(reply, id, 'Cannot restore a snapshot in trash')
+    if (!/^[1-9]\d*$/.test(snapshotId) || !Number.isSafeInteger(Number(snapshotId))) return notFound(reply)
+    const target = db.select({ docState: snapshotState }).from(notebookSnapshots).where(and(
+      eq(notebookSnapshots.notebookId, id), eq(notebookSnapshots.id, Number(snapshotId)),
+    )).get()
+    if (!target) return notFound(reply)
+    const snapshot = validSnapshot(target.docState)
+    if (!snapshot) return fail(reply, 400, 'INVALID_SNAPSHOT', 'Invalid notebook snapshot')
+    sync.flushNotebookRoom(id)
+    const result = db.$client.transaction(() => {
+      const current = document.get(id) as Buffer | null
+      const previous = readSnapshot(current)
+      const storedClock = previous?.documentClock ?? previous?.clock ?? 0
+      const currentClock = Math.max(sync.currentDocumentClock(id) ?? 0, Number.isSafeInteger(storedClock) ? storedClock : 0)
+      const nextClock = Math.max(currentClock, snapshot.documentClock ?? snapshot.clock ?? 0) + 1
+      if (!Number.isSafeInteger(nextClock)) return null
+      const preRestoreSnapshot = current?.length
+        ? insertSnapshot(db, id, current, 'pre-restore', Date.now(), documentAssetIds(previous)) : null
+      applyRestoredSnapshot(db, id, snapshot, nextClock)
+      db.$client.prepare('UPDATE notebooks SET restore_generation = restore_generation + 1 WHERE id = ?').run(id)
+      const notebook = db.select(metadata).from(notebooks).where(eq(notebooks.id, id)).get()!
+      return { notebook, preRestoreSnapshot }
+    }).immediate()
+    if (!result) return fail(reply, 400, 'INVALID_SNAPSHOT', 'Invalid snapshot clock')
+    sync.reloadNotebookRoom(id)
+    return result
+  })
 
   app.patch<IdRoute>('/api/notebooks/:id', auth, async (request, reply) => {
     const data = updateNotebookRequestSchema.parse(request.body)

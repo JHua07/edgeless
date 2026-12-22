@@ -8,6 +8,8 @@ sharp.cache(false)
 const raster = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/tiff'])
 const inputOptions = { limitInputPixels: 36_000_000 }
 
+export const isRasterMime = (mime: string) => raster.has(mime) || mime === 'image/gif'
+
 function isSvg(text: string) {
   // Consume each XML preamble item once, even for long runs of comments.
   const preamble = /\s*(?:<\?xml\b[^]*?\?>|<!--[^]*?-->|<!DOCTYPE\s+svg\b[^>]*>)/iy
@@ -31,7 +33,7 @@ export async function sniff(buffer: Buffer) {
 export async function processAsset(buffer: Buffer) {
   const mime = await sniff(buffer)
   // Never pass SVG to a renderer. Keep attachments and unsupported formats byte-exact.
-  if (!raster.has(mime) && mime !== 'image/gif') {
+  if (!isRasterMime(mime)) {
     return { mime, width: null, height: null, preview: null, thumb: null }
   }
 

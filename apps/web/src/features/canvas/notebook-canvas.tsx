@@ -1,23 +1,31 @@
 import { useSync } from '@tldraw/sync'
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Tldraw } from 'tldraw'
 import 'tldraw/tldraw.css'
 import './file-shape.css'
+import './canvas-shapes.css'
 import { api } from '../../api'
-import { notebookListsKey } from '../notebooks/queries'
+import type { Notebook } from '@edgeless/shared'
+import { notebookKey, notebookListsKey } from '../notebooks/queries'
 import { createEdgelessAssetStore, maxAssetSize } from './asset-store'
 import { CanvasTransfer } from './canvas-transfer'
+import { CanvasCommands } from './canvas-commands'
 import type { CanvasTransferProps } from './canvas-transfer'
-import { shapeUtils, syncedShapeUtils } from './edgeless-file-shape'
+import { shapeUtils, syncedShapeUtils } from './shape-utils'
+import { mindmapShapeVisibility } from './shapes/mindmap/mindmap-actions'
 
 const assets = createEdgelessAssetStore()
 
 type CanvasProps = CanvasTransferProps & {
   notebookId: string
+  restoreGeneration: number
   statusTarget: HTMLElement | null
+  commandTarget: HTMLElement | null
+  title: string
   onUnsyncedRiskChange: (hasRisk: boolean) => void
+  onSyncedChange: (synced: boolean) => void
 }
 
 export default function NotebookCanvas(props: CanvasProps) {
@@ -36,15 +44,41 @@ export default function NotebookCanvas(props: CanvasProps) {
         生产环境通过 HTTPS 部署时必须配置 tldraw 许可证，否则画布将在 5 秒后隐藏。
         非商业项目可向 tldraw 申请免费的 Hobby License，将密钥设置为 VITE_TLDRAW_LICENSE_KEY 后重新构建并部署。
       </p>}
-      <CanvasSession key={attempt} {...props} retry={() => setAttempt(value => value + 1)} />
+      <CanvasSession key={`${props.notebookId}:${props.restoreGeneration}:${attempt}`} {...props}
+        retry={() => setAttempt(value => value + 1)} />
     </>
   )
 }
 
-function CanvasSession({ notebookId, statusTarget, onUnsyncedRiskChange, retry, ...transfer }: CanvasProps & { retry: () => void }) {
-  const uri = new URL(`/ws/notebooks/${encodeURIComponent(notebookId)}`, window.location.href)
-  uri.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  const store = useSync({ uri: uri.href, assets, shapeUtils: syncedShapeUtils })
+function CanvasSession({ notebookId, restoreGeneration, statusTarget, commandTarget, title,
+  onUnsyncedRiskChange, onSyncedChange, retry, ...transfer }: CanvasProps & { retry: () => void }) {
+  const client = useQueryClient()
+  const connectionCheck = useRef<AbortController>(null)
+  useEffect(() => () => connectionCheck.current?.abort(), [])
+  const checkGeneration = useCallback(async (signal: AbortSignal) => {
+    const notebook = await api.notebook(notebookId, signal)
+    signal.throwIfAborted()
+    if (notebook.restoreGeneration <= restoreGeneration) return false
+    const key = notebookKey(notebookId)
+    await client.cancelQueries({ queryKey: key, exact: true })
+    signal.throwIfAborted()
+    client.setQueryData<Notebook>(key, current =>
+      current && current.restoreGeneration >= notebook.restoreGeneration ? current : notebook)
+    return true
+  }, [client, notebookId, restoreGeneration])
+
+  const getUri = useCallback(async () => {
+    connectionCheck.current?.abort()
+    const controller = new AbortController()
+    connectionCheck.current = controller
+    // An offline client may have missed the restore close frame. Check before reconnecting
+    // so the old sync client cannot send queued edits into the restored room.
+    if (await checkGeneration(controller.signal)) throw new Error('Snapshot restored')
+    const uri = new URL(`/ws/notebooks/${encodeURIComponent(notebookId)}`, window.location.href)
+    uri.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    return uri.href
+  }, [checkGeneration, notebookId])
+  const store = useSync({ uri: getUri, assets, shapeUtils: syncedShapeUtils })
   const [waitingTooLong, setWaitingTooLong] = useState(false)
 
   useEffect(() => {
@@ -59,6 +93,11 @@ function CanvasSession({ notebookId, statusTarget, onUnsyncedRiskChange, retry, 
   const hasUnsyncedRisk = failed || (store.status === 'synced-remote' && !synced)
   const message = synced ? '已连接 · 实时同步'
     : hasUnsyncedRisk ? '已断开，未同步更改可能会丢失' : '连接中…'
+
+  useLayoutEffect(() => {
+    onSyncedChange(synced)
+    return () => onSyncedChange(false)
+  }, [synced, onSyncedChange])
 
   useLayoutEffect(() => {
     if (!hasUnsyncedRisk) return
@@ -82,6 +121,7 @@ function CanvasSession({ notebookId, statusTarget, onUnsyncedRiskChange, retry, 
       window.clearTimeout(timer)
       // api.me dispatches 401s through the centralized unauthorized handler.
       void api.me(controller.signal).catch(() => {})
+      if (socketError) void checkGeneration(controller.signal).catch(() => {})
     }
     window.addEventListener('online', checkSession)
     return () => {
@@ -89,7 +129,7 @@ function CanvasSession({ notebookId, statusTarget, onUnsyncedRiskChange, retry, 
       window.removeEventListener('online', checkSession)
       controller.abort()
     }
-  }, [synced, socketError])
+  }, [synced, socketError, checkGeneration])
 
   return (
     <>
@@ -100,9 +140,10 @@ function CanvasSession({ notebookId, statusTarget, onUnsyncedRiskChange, retry, 
       )}
       {store.status === 'synced-remote' ? (
         <div className="canvas-container">
-          <Tldraw store={store} shapeUtils={shapeUtils} licenseKey={import.meta.env.VITE_TLDRAW_LICENSE_KEY || undefined}
+          <Tldraw store={store} shapeUtils={shapeUtils} getShapeVisibility={mindmapShapeVisibility} licenseKey={import.meta.env.VITE_TLDRAW_LICENSE_KEY || undefined}
             locale="zh-cn" maxAssetSize={maxAssetSize}>
             <CanvasTransfer {...transfer} />
+            <CanvasCommands target={commandTarget} title={title} />
           </Tldraw>
         </div>
       ) : (

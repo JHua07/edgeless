@@ -2,11 +2,12 @@ import { EDGELESS_FILE_SHAPE_TYPE } from '@edgeless/shared'
 import type { Asset, EdgelessFileShapeProps } from '@edgeless/shared'
 import { Download, Eye } from 'lucide-react'
 import { useState } from 'react'
-import { BaseBoxShapeUtil, defaultShapeUtils, HTMLContainer, T } from 'tldraw'
+import { BaseBoxShapeUtil, HTMLContainer, T } from 'tldraw'
 import type { TLEditorRunOptions, TLShape, TLShapeId } from 'tldraw'
 import { api } from '../../api'
 import { fileIcon, formatBytes } from '../../lib/files'
 import { MediaPreview } from '../../lib/media-preview'
+import { SvgLabel } from './shapes/shape-content'
 
 declare module 'tldraw' {
   interface TLGlobalShapePropsMap {
@@ -70,11 +71,20 @@ export class EdgelessFileShapeUtil extends BaseBoxShapeUtil<EdgelessFileShape> {
     path.roundRect(0, 0, shape.props.w, shape.props.h, 14)
     return path
   }
-}
 
-export const shapeUtils = [EdgelessFileShapeUtil]
-// The sync store treats an explicit shape list as the complete document schema.
-export const syncedShapeUtils = [...defaultShapeUtils, ...shapeUtils]
+  override toSvg({ props: { w, h, fileName, mime, size, status, progress } }: EdgelessFileShape) {
+    const Icon = fileIcon(mime)
+    return <g>
+      <rect x={0.5} y={0.5} width={w - 1} height={h - 1} rx={14} fill="#fcfcfa" stroke="#daddd8" />
+      <rect x={13} y={13} width={39} height={39} rx={10} fill="#e9f0e7" />
+      <Icon x={21} y={21} size={23} color="#315442" />
+      <SvgLabel x={62} y={30} width={w - 75} text={fileName} bold />
+      <SvgLabel x={62} y={46} width={w - 75} text={formatBytes(size)} size={12} color="#5c655e" />
+      <SvgLabel x={13} y={h - 18} width={w - 26} size={12} color={status === 'failed' ? '#a83838' : '#315442'}
+        text={status === 'ready' ? '附件' : status === 'failed' ? '上传失败' : `上传中 · ${progress}%`} />
+    </g>
+  }
+}
 
 function FileCard({ shape }: { shape: EdgelessFileShape }) {
   const { w, h, fileName, mime, size, status, assetId, progress } = shape.props

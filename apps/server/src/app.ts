@@ -18,6 +18,8 @@ import { registerBackup } from './modules/backup/index.js'
 import { registerSettings } from './modules/settings/index.js'
 import { registerNotebooks } from './modules/notebooks/index.js'
 import { registerSync } from './modules/sync/index.js'
+import { registerUnfurl } from './modules/unfurl/index.js'
+import type { LookupOptions } from './modules/unfurl/ssrf.js'
 import { fail } from './errors.js'
 
 const { version } = createRequire(import.meta.url)('../package.json') as { version: string }
@@ -32,7 +34,7 @@ declare module 'fastify' {
   }
 }
 
-export interface AppOptions {
+export interface AppOptions extends LookupOptions {
   env?: Partial<EnvInput>
   adminPasswordHash?: string
   renewalIntervalMs?: number
@@ -106,6 +108,7 @@ export async function buildApp(options: AppOptions = {}) {
     registerSettings(app)
     registerBackup(app, drops.prune, app.persistDirtyRooms, options.maintenanceIntervalMs)
     registerNotebooks(app, sync)
+    registerUnfurl(app, env.NODE_ENV === 'test' ? options : {})
     await registerWeb(app)
     return app
   } catch (error) {

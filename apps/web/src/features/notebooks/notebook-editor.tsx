@@ -1,12 +1,13 @@
 import type { DropWithAsset, Folder, Notebook } from '@edgeless/shared'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery } from '@tanstack/react-query'
 import { ArrowLeft, Archive } from 'lucide-react'
-import { Component, lazy, Suspense, useRef, useState } from 'react'
+import { Component, lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api, HttpError } from '../../api'
 import type { InsertCanvasDrop } from '../drops/drop-actions'
 import { NotebookActions } from './notebook-actions'
 import { notebookKey, useNotebookCache } from './queries'
+import { SnapshotHistory, snapshotRestoreKey } from './snapshot-history'
 
 const NotebookCanvas = lazy(() => import('../canvas/notebook-canvas'))
 
@@ -31,9 +32,28 @@ export function NotebookEditor({
   })
   const [statusTarget, setStatusTarget] = useState<HTMLDivElement | null>(null)
   const [transferTarget, setTransferTarget] = useState<HTMLDivElement | null>(null)
+  const [commandTarget, setCommandTarget] = useState<HTMLDivElement | null>(null)
+  const [synced, setSynced] = useState(false)
+  const [restoreNotice, setRestoreNotice] = useState(false)
+  const localRestore = useIsMutating({ mutationKey: snapshotRestoreKey(id) }) > 0
+  const lastGeneration = useRef<{ id: string, value: number }>(null)
   const missing = metadata.error instanceof HttpError && metadata.error.status === 404
   const notebook = metadata.isFetchedAfterMount && !missing ? metadata.data : undefined
   const trashed = notebook && notebook.deletedAt !== null
+  const generation = notebook?.restoreGeneration
+
+  useEffect(() => {
+    if (generation === undefined) return
+    const previous = lastGeneration.current
+    lastGeneration.current = { id, value: generation }
+    if (previous?.id === id && generation > previous.value && !localRestore) setRestoreNotice(true)
+  }, [id, generation, localRestore])
+
+  useEffect(() => {
+    if (!restoreNotice) return
+    const timer = window.setTimeout(() => setRestoreNotice(false), 5_000)
+    return () => window.clearTimeout(timer)
+  }, [restoreNotice])
 
   return (
     <>
@@ -44,9 +64,11 @@ export function NotebookEditor({
         {notebook && !trashed && <div className="editor-tools">
           <div ref={setStatusTarget} />
           <div ref={setTransferTarget} />
+          <SnapshotHistory key={id} notebookId={id} synced={synced} />
           <NotebookActions notebook={notebook} folders={folders} editor onRemove={onRemove} confirmRemove={confirmRemove} />
         </div>}
         {trailing}
+        {notebook && !trashed && <div className="canvas-command-bar" ref={setCommandTarget} />}
       </header>
       {!notebook ? (
         <div className="canvas-message">
@@ -67,13 +89,15 @@ export function NotebookEditor({
           </div>
         </div>
       ) : (
-        <CanvasBoundary>
+        <CanvasBoundary key={id}>
           <Suspense fallback={<div className="canvas-message" role="status">正在加载画布工具…</div>}>
-            <NotebookCanvas notebookId={id} statusTarget={statusTarget} transferTarget={transferTarget}
+            <NotebookCanvas notebookId={id} title={notebook.title} statusTarget={statusTarget} transferTarget={transferTarget} commandTarget={commandTarget}
+              restoreGeneration={notebook.restoreGeneration} onSyncedChange={setSynced}
               onUnsyncedRiskChange={onUnsyncedRiskChange} onInsertChange={onInsertChange} onDropSent={onDropSent} />
           </Suspense>
         </CanvasBoundary>
       )}
+      {restoreNotice && <div className="toast" role="status">其他设备已回滚历史版本，画布已刷新</div>}
     </>
   )
 }

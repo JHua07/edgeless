@@ -1,4 +1,4 @@
-import { blob, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { blob, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import type { AssetRef, DropKind, DropStatus, Visibility } from '@edgeless/shared'
 
 export const folders = sqliteTable('folders', {
@@ -32,6 +32,7 @@ export const notebooks = sqliteTable('notebooks', {
   tags: text('tags_json', { mode: 'json' }).$type<string[]>().notNull().default([]),
   pinned: integer('pinned', { mode: 'boolean' }).notNull().default(false),
   docState: blob('doc_state', { mode: 'buffer' }),
+  restoreGeneration: integer('restore_generation').notNull().default(0),
   thumbAssetId: text('thumb_asset_id').references(() => assets.id, { onDelete: 'set null' }),
   updatedAt: integer('updated_at').notNull(),
   deletedAt: integer('deleted_at'),
@@ -44,6 +45,14 @@ export const notebookSnapshots = sqliteTable('notebook_snapshots', {
   reason: text('reason').notNull(),
   createdAt: integer('created_at').notNull(),
 })
+
+export const snapshotAssetRefs = sqliteTable('snapshot_asset_refs', {
+  snapshotId: integer('snapshot_id').notNull().references(() => notebookSnapshots.id, { onDelete: 'cascade' }),
+  assetId: text('asset_id').notNull().references(() => assets.id, { onDelete: 'cascade' }),
+}, table => [
+  primaryKey({ columns: [table.snapshotId, table.assetId] }),
+  index('idx_snapshot_asset_refs_asset').on(table.assetId),
+])
 
 export const assetRefs = sqliteTable('asset_refs', {
   assetId: text('asset_id').notNull().references(() => assets.id),

@@ -59,6 +59,7 @@ export async function runOrphanAssetGc(app: FastifyInstance, persist = app.persi
   const ids = sql.prepare(`
     SELECT id FROM assets WHERE visibility = 'private' AND MAX(created_at, COALESCE(visibility_changed_at, 0)) <= ?
     AND NOT EXISTS (SELECT 1 FROM asset_refs WHERE asset_id = assets.id)
+    AND NOT EXISTS (SELECT 1 FROM snapshot_asset_refs WHERE asset_id = assets.id)
     AND NOT EXISTS (SELECT 1 FROM notebooks WHERE thumb_asset_id = assets.id)
     AND NOT EXISTS (SELECT 1 FROM drops WHERE asset_id = assets.id AND deleted_at IS NULL)
   `).pluck().all(cutoff) as string[]

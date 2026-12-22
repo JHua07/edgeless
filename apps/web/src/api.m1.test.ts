@@ -5,7 +5,7 @@ import { api, onUnauthorized } from './api'
 const folder: Folder = { id: 'folder-id', name: '研究', sortOrder: 2, createdAt: 1000 }
 const notebook: Notebook = {
   id: 'note-id', title: '笔记', folderId: folder.id, tags: ['日记 & 工作'],
-  pinned: false, thumbAssetId: null, updatedAt: 1000, deletedAt: null,
+  pinned: false, thumbAssetId: null, restoreGeneration: 0, updatedAt: 1000, deletedAt: null,
 }
 const asset: Asset = {
   id: 'asset-id', sha256: 'a'.repeat(64), originalName: 'demo.png',

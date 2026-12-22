@@ -4,13 +4,17 @@ import type { WebSocket } from '@fastify/websocket'
 import { TLSocketRoom, type RoomSnapshot } from '@tldraw/sync-core'
 import { createTLSchema, defaultShapeSchemas, type TLRecord } from '@tldraw/tlschema'
 import { T } from '@tldraw/validate'
-import { EDGELESS_FILE_SHAPE_TYPE, type EdgelessFileShapeProps } from '@edgeless/shared'
+import {
+  EDGELESS_FILE_SHAPE_TYPE, EDGELESS_LINK_SHAPE_TYPE, EDGELESS_MARKDOWN_SHAPE_TYPE, EDGELESS_MINDMAP_SHAPE_TYPE,
+  type EdgelessFileShapeProps, type EdgelessLinkShapeProps, type EdgelessMarkdownShapeProps, type EdgelessMindmapShapeProps,
+} from '@edgeless/shared'
 import { z } from 'zod'
 import type { AppOptions } from '../../app.js'
 import { notFound } from '../../errors.js'
 import type { SessionSockets } from '../auth/sockets.js'
 import { requireSession } from '../auth/guards.js'
 import { persistRoom } from './persist.js'
+import { validatedRoom } from './validate.js'
 
 interface RoomEntry {
   room: TLSocketRoom<TLRecord>
@@ -20,12 +24,30 @@ interface RoomEntry {
   timer?: NodeJS.Timeout
 }
 
+type Validators<Props> = { [K in keyof Props]: T.Validator<Props[K]> }
+
 export function createCanvasSchema() {
   const props = {
     w: T.number, h: T.number, assetId: T.string.nullable(), fileName: T.string, mime: T.string,
     size: T.number, status: T.literalEnum('uploading', 'ready', 'failed'), progress: T.number,
-  } satisfies { [K in keyof EdgelessFileShapeProps]: T.Validator<EdgelessFileShapeProps[K]> }
-  return createTLSchema({ shapes: { ...defaultShapeSchemas, [EDGELESS_FILE_SHAPE_TYPE]: { props } } })
+  } satisfies Validators<EdgelessFileShapeProps>
+  const mindmap = {
+    w: T.number, h: T.number, text: T.string, treeId: T.string, parentId: T.string.nullable(),
+    side: T.literalEnum('root', 'left', 'right'), collapsed: T.boolean, order: T.number, color: T.string,
+  } satisfies Validators<EdgelessMindmapShapeProps>
+  const markdown = {
+    w: T.number, h: T.number, title: T.string, content: T.string,
+  } satisfies Validators<EdgelessMarkdownShapeProps>
+  const link = {
+    w: T.number, h: T.number, url: T.string, title: T.string, description: T.string, siteName: T.string,
+    imageAssetId: T.string.nullable(), faviconUrl: T.string, status: T.literalEnum('loading', 'ready', 'fallback'),
+  } satisfies Validators<EdgelessLinkShapeProps>
+  return createTLSchema({ shapes: {
+    ...defaultShapeSchemas, [EDGELESS_FILE_SHAPE_TYPE]: { props },
+    [EDGELESS_MINDMAP_SHAPE_TYPE]: { props: mindmap },
+    [EDGELESS_MARKDOWN_SHAPE_TYPE]: { props: markdown },
+    [EDGELESS_LINK_SHAPE_TYPE]: { props: link },
+  } })
 }
 
 export class NotebookSyncManager {
@@ -89,10 +111,7 @@ export class NotebookSyncManager {
     })
     const restore = (bytes: unknown) => {
       try {
-        const snapshot = JSON.parse(String(bytes))
-        // null would silently select sync-core's default blank document.
-        if (!Array.isArray(snapshot?.documents)) throw new Error('Invalid room snapshot')
-        return create(snapshot)
+        return validatedRoom(bytes as Buffer, this.schema, create).room
       } catch (error) {
         this.app.log.warn({ err: error, id }, 'Unreadable notebook snapshot')
       }
@@ -132,15 +151,34 @@ export class NotebookSyncManager {
     }
   }
 
+  flushNotebookRoom(id: string) {
+    const entry = this.rooms.get(id)
+    if (!entry || entry.dirtySince === null) return
+    this.persistIfDirty(id)
+    clearTimeout(entry.timer)
+    entry.dirtySince = null
+    entry.retryCount = 0
+  }
+
+  currentDocumentClock(id: string) {
+    return this.rooms.get(id)?.room.getCurrentDocumentClock()
+  }
+
+  reloadNotebookRoom(id: string) {
+    const entry = this.rooms.get(id)
+    if (!entry) return
+    this.rooms.delete(id)
+    clearTimeout(entry.timer)
+    for (const socket of entry.sockets.values()) socket.close(4099, 'snapshot_restored')
+    entry.room.close()
+  }
+
   persistAllDirty() {
     // Backup and GC call this outside a transaction. A successful flush can
     // clear the dirty flag so each GC candidate only saves intervening edits.
     for (const [id, entry] of this.rooms) {
       if (entry.dirtySince === null) continue
-      this.persistIfDirty(id)
-      clearTimeout(entry.timer)
-      entry.dirtySince = null
-      entry.retryCount = 0
+      this.flushNotebookRoom(id)
       if (!entry.sockets.size) this.closeNotebookRoom(id)
     }
   }
@@ -149,11 +187,7 @@ export class NotebookSyncManager {
     if (entry !== this.rooms.get(id)) return
     clearTimeout(entry.timer)
     try {
-      if (entry.dirtySince !== null) {
-        this.persistIfDirty(id)
-        entry.dirtySince = null
-        entry.retryCount = 0
-      }
+      this.flushNotebookRoom(id)
     } catch (error) {
       this.app.log.error({ err: error, id }, 'Notebook persistence failed, retrying')
       entry.retryCount++

@@ -1,40 +1,33 @@
 import type { RoomSnapshot } from '@tldraw/sync-core'
-import { EDGELESS_FILE_SHAPE_TYPE } from '@edgeless/shared'
+import {
+  EDGELESS_FILE_SHAPE_TYPE, EDGELESS_LINK_SHAPE_TYPE, EDGELESS_MARKDOWN_SHAPE_TYPE, EDGELESS_MINDMAP_SHAPE_TYPE,
+  type NotebookSnapshot,
+} from '@edgeless/shared'
 import type { Db } from '../../db/index.js'
 import { refreshNotebookIndex } from '../notebooks/fts.js'
+import { documentAssetIds, insertSnapshotRefs, readSnapshot } from './snapshot-assets.js'
 
-const assetUrl = /^(?:https?:\/\/[^/]+)?\/api\/assets\/([\w-]+)\/content(?:[?#]|$)/
 const searchable = new Set(['text', 'note', 'geo', 'arrow'])
 const blockStarts = new Set(['paragraph', 'heading', 'codeBlock', 'hardBreak'])
 
-function indexDocument(snapshot: RoomSnapshot) {
-  const ids = new Set<string>()
+function extractText(snapshot: RoomSnapshot) {
   const text: string[] = []
   for (const { state } of snapshot.documents) {
     const record = state as typeof state & {
-      meta?: { edgelessAssetId?: unknown }
       type?: string
-      props?: { richText?: unknown, text?: unknown, fileName?: unknown, assetId?: unknown }
-    }
-    const id = record.meta?.edgelessAssetId
-    if (typeof id === 'string') ids.add(id)
-
-    // Assets can also be linked directly by a shape, including in nested rich text.
-    const values: unknown[] = [state]
-    while (values.length) {
-      const value = values.pop()
-      if (typeof value === 'string') {
-        const match = assetUrl.exec(value)
-        if (match) ids.add(match[1]!)
-      } else if (value && typeof value === 'object') {
-        for (const child of Object.values(value)) values.push(child)
-      }
+      props?: Record<string, unknown>
     }
     if (record.typeName !== 'shape') continue
     const props = record.props
     if (record.type === EDGELESS_FILE_SHAPE_TYPE) {
-      if (typeof props?.assetId === 'string') ids.add(props.assetId)
       if (typeof props?.fileName === 'string') text.push(props.fileName)
+    }
+    if (record.type === EDGELESS_MINDMAP_SHAPE_TYPE && typeof props?.text === 'string') text.push(props.text)
+    if (record.type === EDGELESS_MARKDOWN_SHAPE_TYPE || record.type === EDGELESS_LINK_SHAPE_TYPE) {
+      const link = record.type === EDGELESS_LINK_SHAPE_TYPE
+      for (const key of link ? ['title', 'description', 'siteName', 'url'] : ['title', 'content']) {
+        if (typeof props?.[key] === 'string') text.push(props[key])
+      }
     }
     if (!searchable.has(record.type ?? '')) continue
     if (typeof props?.text === 'string') text.push(props.text)
@@ -50,20 +43,36 @@ function indexDocument(snapshot: RoomSnapshot) {
     }
     if (spans.length) text.push(spans.join(''))
   }
-  return { ids, extracted: text.join(' ') }
+  return text.join(' ')
 }
 
-export function persistRoom(db: Db, id: string, snapshot: RoomSnapshot, interval: number) {
+// Called inside the caller's transaction. Autosaves and user history have independent budgets.
+export function insertSnapshot(db: Db, id: string, bytes: Buffer, reason: string, now = Date.now(),
+  ids = documentAssetIds(readSnapshot(bytes))) {
   const sql = db.$client
-  const bytes = Buffer.from(JSON.stringify(snapshot))
-  const { ids, extracted } = indexDocument(snapshot)
+  const row = sql.prepare(
+    'INSERT INTO notebook_snapshots (notebook_id, doc_state, reason, created_at) VALUES (?, ?, ?, ?) ' +
+    'RETURNING id, notebook_id AS notebookId, reason, created_at AS createdAt'
+  ).get(id, bytes, reason, now) as NotebookSnapshot
+  insertSnapshotRefs(sql, row.id, ids)
+  sql.prepare(
+    "DELETE FROM notebook_snapshots WHERE id IN (SELECT id FROM notebook_snapshots WHERE notebook_id = ? " +
+    "AND (reason = 'auto') = ? ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET 30)"
+  ).run(id, Number(reason === 'auto'))
+  return row
+}
+
+function writeDocument(db: Db, id: string, snapshot: RoomSnapshot, bytes: Buffer, interval?: number) {
+  const sql = db.$client
+  const ids = documentAssetIds(snapshot)
+  const extracted = extractText(snapshot)
   const now = Date.now()
   sql.transaction(() => {
     const row = sql.prepare(
-      'UPDATE notebooks SET doc_state = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL RETURNING title, thumb_asset_id'
+      'UPDATE notebooks SET doc_state = ?, updated_at = max(updated_at + 1, ?) ' +
+      'WHERE id = ? AND deleted_at IS NULL RETURNING title, thumb_asset_id'
     ).get(bytes, now, id) as { title: string, thumb_asset_id: string | null } | undefined
     if (!row) return
-    if (row.thumb_asset_id) ids.add(row.thumb_asset_id)
 
     sql.prepare("DELETE FROM asset_refs WHERE ref_type = 'notebook' AND ref_id = ?").run(id)
     // Stale or forged asset IDs must never roll back a valid canvas edit.
@@ -71,18 +80,25 @@ export function persistRoom(db: Db, id: string, snapshot: RoomSnapshot, interval
       "INSERT OR IGNORE INTO asset_refs (asset_id, ref_type, ref_id) SELECT id, 'notebook', ? FROM assets WHERE id = ?"
     )
     for (const assetId of ids) insert.run(id, assetId)
+    if (row.thumb_asset_id) insert.run(id, row.thumb_asset_id)
     refreshNotebookIndex(db, id, row.title, extracted)
 
+    if (interval === undefined) return
     const recent = sql.prepare(
-      'SELECT 1 FROM notebook_snapshots WHERE notebook_id = ? AND created_at > ? LIMIT 1'
+      "SELECT 1 FROM notebook_snapshots WHERE notebook_id = ? AND reason = 'auto' AND created_at > ? LIMIT 1"
     ).get(id, now - interval)
-    if (recent) return
-    sql.prepare(
-      "INSERT INTO notebook_snapshots (notebook_id, doc_state, reason, created_at) VALUES (?, ?, 'auto', ?)"
-    ).run(id, bytes, now)
-    sql.prepare(
-      'DELETE FROM notebook_snapshots WHERE id IN (SELECT id FROM notebook_snapshots WHERE notebook_id = ? ' +
-      'ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET 30)'
-    ).run(id)
+    if (!recent) insertSnapshot(db, id, bytes, 'auto', now, ids)
   })()
+}
+
+export function persistRoom(db: Db, id: string, snapshot: RoomSnapshot, interval: number) {
+  writeDocument(db, id, snapshot, Buffer.from(JSON.stringify(snapshot)), interval)
+}
+
+export function applyRestoredSnapshot(db: Db, notebookId: string, target: RoomSnapshot, clock: number) {
+  const restored: RoomSnapshot = {
+    ...target, clock, documentClock: clock, tombstoneHistoryStartsAtClock: clock, tombstones: {},
+    documents: target.documents.map(({ state }) => ({ state, lastChangedClock: clock })),
+  }
+  writeDocument(db, notebookId, restored, Buffer.from(JSON.stringify(restored)))
 }

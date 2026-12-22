@@ -32,9 +32,10 @@ export async function removeAsset(
     const refCount = sql.prepare(`
       SELECT count(*) FROM (
         SELECT ref_type, ref_id FROM asset_refs WHERE asset_id = ?
+        UNION SELECT 'snapshot', cast(snapshot_id AS TEXT) FROM snapshot_asset_refs WHERE asset_id = ?
         UNION SELECT 'notebook', id FROM notebooks WHERE thumb_asset_id = ?
         UNION SELECT 'drop', cast(seq AS TEXT) FROM drops WHERE asset_id = ? AND deleted_at IS NULL
-      )`).pluck().get(id, id, id) as number
+      )`).pluck().get(id, id, id, id) as number
     if (refCount && !forceDelete) return refCount
     if (forceDelete) {
       const seqs = sql.prepare('SELECT seq FROM drops WHERE asset_id = ? AND deleted_at IS NULL').pluck().all(id) as number[]

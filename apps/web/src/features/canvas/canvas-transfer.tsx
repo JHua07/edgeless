@@ -1,4 +1,4 @@
-import { EDGELESS_FILE_SHAPE_TYPE } from '@edgeless/shared'
+import { EDGELESS_FILE_SHAPE_TYPE, EDGELESS_LINK_SHAPE_TYPE, EDGELESS_MARKDOWN_SHAPE_TYPE, EDGELESS_MINDMAP_SHAPE_TYPE } from '@edgeless/shared'
 import type { DropListResponse, DropWithAsset, EdgelessFileShapeProps } from '@edgeless/shared'
 import { useQueryClient } from '@tanstack/react-query'
 import { Send } from 'lucide-react'
@@ -201,8 +201,11 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onDropSent }: C
     try {
       for (const shape of shapes) {
         try {
-          if (shape.type === 'text' || shape.type === 'note') {
-            const text = renderPlaintextFromRichText(editor, shape.props.richText)
+          const text = shape.type === 'text' || shape.type === 'note' ? renderPlaintextFromRichText(editor, shape.props.richText)
+            : shape.type === EDGELESS_MINDMAP_SHAPE_TYPE ? shape.props.text
+            : shape.type === EDGELESS_MARKDOWN_SHAPE_TYPE ? shape.props.content
+            : shape.type === EDGELESS_LINK_SHAPE_TYPE ? [shape.props.title, shape.props.url].filter(Boolean).join('\n') : null
+          if (text !== null) {
             if (!text.trim()) { skipped++; continue }
             const { drop } = await initDeviceDrop({ kind: 'text', textContent: text })
             onDropSent(drop)

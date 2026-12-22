@@ -51,6 +51,7 @@ export const folderSchema = z.object({
 export const notebookSchema = z.object({
   id, folderId: id.nullable(), title: notebookTitle, tags,
   pinned: z.boolean(), thumbAssetId: id.nullable(),
+  restoreGeneration: z.number().int().nonnegative(),
   updatedAt: timestamp, deletedAt: timestamp.nullable(),
 })
 export const notebookSnapshotSchema = z.object({
@@ -206,3 +207,34 @@ export type AppSettings = z.infer<typeof appSettingsSchema>
 export type UpdateAppSettingsRequest = z.infer<typeof updateAppSettingsRequestSchema>
 export type BackupItem = z.infer<typeof backupItemSchema>
 export type BackupStatus = z.infer<typeof backupStatusSchema>
+
+export const EDGELESS_MINDMAP_SHAPE_TYPE = 'edgeless-mindmap' as const
+export type EdgelessMindmapShapeProps = {
+  w: number, h: number, text: string, treeId: string, parentId: string | null,
+  side: 'root' | 'left' | 'right', collapsed: boolean, order: number, color: string,
+}
+export const EDGELESS_MARKDOWN_SHAPE_TYPE = 'edgeless-markdown' as const
+export type EdgelessMarkdownShapeProps = { w: number, h: number, title: string, content: string }
+export const EDGELESS_LINK_SHAPE_TYPE = 'edgeless-link' as const
+export type EdgelessLinkShapeProps = {
+  w: number, h: number, url: string, title: string, description: string, siteName: string,
+  imageAssetId: string | null, faviconUrl: string, status: 'loading' | 'ready' | 'fallback',
+}
+
+export const createSnapshotRequestSchema = z.strictObject({
+  label: z.string().trim().min(1).max(80).optional(),
+})
+export const notebookSnapshotListSchema = z.array(notebookSnapshotSchema)
+export const restoreSnapshotResponseSchema = z.object({
+  notebook: notebookSchema, preRestoreSnapshot: notebookSnapshotSchema.nullable(),
+})
+export const unfurlRequestSchema = z.strictObject({ url: z.string().trim().min(1).max(2048) })
+export const unfurlResponseSchema = z.object({
+  status: z.enum(['ready', 'fallback']), url: z.string(), title: z.string(), description: z.string(),
+  siteName: z.string(), imageAssetId: z.string().nullable(), faviconUrl: z.string(),
+})
+export type CreateSnapshotRequest = z.infer<typeof createSnapshotRequestSchema>
+export type NotebookSnapshotList = z.infer<typeof notebookSnapshotListSchema>
+export type RestoreSnapshotResponse = z.infer<typeof restoreSnapshotResponseSchema>
+export type UnfurlRequest = z.infer<typeof unfurlRequestSchema>
+export type UnfurlResponse = z.infer<typeof unfurlResponseSchema>

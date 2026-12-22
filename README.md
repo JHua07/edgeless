@@ -18,7 +18,7 @@ pnpm install
 ```bash
 IFS= read -r -s -p '管理员密码：' admin_password
 printf '\n'
-printf '%s' "$admin_password" | pnpm --filter @edgeless/server hash-password
+printf '%s' "$admin_password" | pnpm --silent --filter @edgeless/server hash-password
 unset admin_password
 ```
 
@@ -30,7 +30,7 @@ $previousEncoding = $OutputEncoding
 try {
     $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
     [System.Net.NetworkCredential]::new('', $adminPassword).Password |
-        pnpm --filter @edgeless/server hash-password
+        pnpm --silent --filter @edgeless/server hash-password
 } finally {
     $OutputEncoding = $previousEncoding
     $adminPassword.Dispose()

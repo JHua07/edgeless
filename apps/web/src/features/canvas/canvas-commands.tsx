@@ -1,21 +1,17 @@
 import { EDGELESS_MARKDOWN_SHAPE_TYPE, EDGELESS_MINDMAP_SHAPE_TYPE, EDGELESS_TABLE_SHAPE_TYPE } from '@edgeless/shared'
-import { Download, GitFork, Link2, Table2 } from 'lucide-react'
+import { GitFork, Link2, Table2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { createShapeId, useEditor, useToasts, useValue } from 'tldraw'
 import type { VecLike } from 'tldraw'
 import { WorkspaceDialog } from '../notebooks/workspace-dialog'
-import { exportCanvas } from './canvas-export'
-import type { CanvasExportFormat } from './canvas-export'
 import { insertLinkCard, linkErrorMessage } from './shapes/link-card/link-actions'
 import { markdownSize } from './shapes/markdown/markdown-shape'
 import { addMindmapNode, insertMindmap, organizeMindmap, registerMindmapEffects } from './shapes/mindmap/mindmap-actions'
 import { focusCanvas } from './shapes/shape-content'
 import { tableSize } from './shapes/table/table-shape'
 
-const exportFormats = ['png', 'svg', 'pdf'] as const
-
-export function CanvasCommands({ target, title }: { target: HTMLElement | null, title: string }) {
+export function CanvasCommands({ target }: { target: HTMLElement | null }) {
   const editor = useEditor()
   const { addToast, removeToast } = useToasts()
   const selected = useValue('selected mindmap node', () => {
@@ -25,7 +21,6 @@ export function CanvasCommands({ target, title }: { target: HTMLElement | null, 
   const readonly = useValue('canvas readonly', () => editor.getIsReadonly(), [editor])
   const linkTrigger = useRef<HTMLButtonElement>(null)
   const [linkUrl, setLinkUrl] = useState<string | null>(null)
-  const [exporting, setExporting] = useState(false)
   const createLink = useRef<(url: string, point?: VecLike) => Promise<void>>(undefined)
 
   useEffect(() => {
@@ -89,17 +84,6 @@ export function CanvasCommands({ target, title }: { target: HTMLElement | null, 
     focusCanvas(editor)
   }
 
-  async function download(format: CanvasExportFormat) {
-    setExporting(true)
-    try {
-      if (!await exportCanvas(editor, title, format)) addToast({ title: '画布还是空的，添加内容后即可导出。', severity: 'info' })
-    } catch {
-      addToast({ title: '导出失败，请稍后重试。', severity: 'error' })
-    } finally {
-      setExporting(false)
-    }
-  }
-
   if (!target) return null
   return createPortal(<>
     <button type="button" className="button" disabled={readonly} onClick={() => {
@@ -119,25 +103,6 @@ export function CanvasCommands({ target, title }: { target: HTMLElement | null, 
     <button type="button" className="button" disabled={readonly} ref={linkTrigger} onClick={() => setLinkUrl('')}>
       <Link2 size={15} aria-hidden="true" />链接卡片
     </button>
-    <details className="canvas-export-menu" onBlur={event => {
-      if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
-    }} onKeyDown={event => {
-      if (event.key === 'Escape') {
-        event.currentTarget.open = false
-        event.currentTarget.querySelector('summary')?.focus()
-      }
-    }}>
-      <summary className="button"><Download size={15} aria-hidden="true" />{exporting ? '正在导出…' : '导出'}</summary>
-      <div className="canvas-export-options">
-        {exportFormats.map(format => <button key={format} type="button" className="button" disabled={exporting}
-          onClick={event => {
-            const menu = event.currentTarget.closest('details')
-            if (menu) menu.open = false
-            menu?.querySelector('summary')?.focus()
-            void download(format)
-          }}>导出 {format.toUpperCase()}</button>)}
-      </div>
-    </details>
     {linkUrl !== null && <WorkspaceDialog title="添加链接卡片" returnFocus={linkTrigger.current} close={() => setLinkUrl(null)}>
       <form className="canvas-link-dialog" onSubmit={event => {
         event.preventDefault()

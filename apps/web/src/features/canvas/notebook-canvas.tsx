@@ -1,9 +1,8 @@
 import { useSync } from '@tldraw/sync'
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { Tldraw } from 'tldraw'
-import type { TldrawOptions, TLUiOverrides } from 'tldraw'
+import { Tldraw, useEditor } from 'tldraw'
+import type { TLComponents, TldrawOptions, TLUiOverrides } from 'tldraw'
 import 'tldraw/tldraw.css'
 import './file-shape.css'
 import './canvas-shapes.css'
@@ -14,6 +13,9 @@ import { createEdgelessAssetStore, maxAssetSize } from './asset-store'
 import { CanvasBackgroundMode, NotebookCanvasBackground } from './canvas-background'
 import { CanvasTransfer } from './canvas-transfer'
 import { CanvasCommands } from './canvas-commands'
+import { exportCanvas } from './canvas-export'
+import type { CanvasExport } from './canvas-export'
+import { CanvasInteractionMode, ReadonlyPageMenu } from './canvas-interaction-mode'
 import { CanvasViewportSync } from './canvas-viewport'
 import type { CanvasTransferProps } from './canvas-transfer'
 import { shapeUtils, syncedShapeUtils } from './shape-utils'
@@ -21,9 +23,29 @@ import { mindmapShapeVisibility } from './shapes/mindmap/mindmap-actions'
 import { isPdfFile } from './shapes/pdf/pdf-range'
 
 const assets = createEdgelessAssetStore()
-const components = { Background: NotebookCanvasBackground, Grid: null }
+const editComponents = { Background: NotebookCanvasBackground, Grid: null } satisfies TLComponents
+const readComponents = {
+  ...editComponents,
+  Toolbar: null,
+  MainMenu: null,
+  QuickActions: null,
+  ActionsMenu: null,
+  StylePanel: null,
+  NavigationPanel: null,
+  HelperButtons: null,
+  ContextMenu: null,
+  PageMenu: ReadonlyPageMenu,
+} satisfies TLComponents
 const overrides: TLUiOverrides = {
   translations: { 'zh-cn': { 'action.toggle-grid': '切换网格吸附', 'action.toggle-grid.menu': '网格吸附' } },
+  tools: (_, tools) => {
+    const select = tools.select
+    return select ? { ...tools, select: { ...select, readonlyOk: false } } : tools
+  },
+  actions: (_, actions) => {
+    const selectAll = actions['select-all']
+    return selectAll ? { ...actions, 'select-all': { ...selectAll, readonlyOk: false } } : actions
+  },
 }
 const options: Partial<TldrawOptions> = {
   onClipboardPasteRaw(info) {
@@ -31,21 +53,24 @@ const options: Partial<TldrawOptions> = {
     const { editor, clipboardData, point } = info
     const files = Array.from(clipboardData?.files ?? [])
     if (!files.some(isPdfFile)) return
-    void editor.putExternalContent({ type: 'files', files, point })
+    if (!editor.getIsReadonly()) void editor.putExternalContent({ type: 'files', files, point })
     return false
   },
 }
+
+export type CanvasSyncStatus = 'synced' | 'offline' | 'waiting'
 
 type CanvasProps = CanvasTransferProps & {
   notebookId: string
   restoreGeneration: number
   initialViewport: NotebookViewport | null
   canvasBackground: CanvasBackground
-  statusTarget: HTMLElement | null
+  readOnly: boolean
   commandTarget: HTMLElement | null
   title: string
   onUnsyncedRiskChange: (hasRisk: boolean) => void
-  onSyncedChange: (synced: boolean) => void
+  onSyncStatusChange: (status: CanvasSyncStatus) => void
+  onExportReady: (exportAction: CanvasExport | null) => void
 }
 
 export default function NotebookCanvas(props: CanvasProps) {
@@ -70,8 +95,8 @@ export default function NotebookCanvas(props: CanvasProps) {
   )
 }
 
-function CanvasSession({ notebookId, restoreGeneration, initialViewport, canvasBackground, statusTarget, commandTarget, title,
-  onUnsyncedRiskChange, onSyncedChange, retry, ...transfer }: CanvasProps & { retry: () => void }) {
+function CanvasSession({ notebookId, restoreGeneration, initialViewport, canvasBackground, readOnly, commandTarget, title,
+  onUnsyncedRiskChange, onSyncStatusChange, onExportReady, retry, ...transfer }: CanvasProps & { retry: () => void }) {
   const client = useQueryClient()
   const connectionCheck = useRef<AbortController>(null)
   useEffect(() => () => connectionCheck.current?.abort(), [])
@@ -111,13 +136,12 @@ function CanvasSession({ notebookId, restoreGeneration, initialViewport, canvasB
   const socketError = store.status === 'error'
   const failed = socketError || (store.status === 'loading' && waitingTooLong)
   const hasUnsyncedRisk = failed || (store.status === 'synced-remote' && !synced)
-  const message = synced ? '已连接 · 实时同步'
-    : hasUnsyncedRisk ? '已断开，未同步更改可能会丢失' : '连接中…'
+  const syncStatus = synced ? 'synced' : hasUnsyncedRisk ? 'offline' : 'waiting'
 
   useLayoutEffect(() => {
-    onSyncedChange(synced)
-    return () => onSyncedChange(false)
-  }, [synced, onSyncedChange])
+    onSyncStatusChange(syncStatus)
+    return () => onSyncStatusChange('waiting')
+  }, [syncStatus, onSyncStatusChange])
 
   useLayoutEffect(() => {
     if (!hasUnsyncedRisk) return
@@ -153,19 +177,16 @@ function CanvasSession({ notebookId, restoreGeneration, initialViewport, canvasB
 
   return (
     <>
-      {statusTarget && createPortal(
-        <span className="sync-status" data-status={synced ? 'synced' : hasUnsyncedRisk ? 'offline' : 'waiting'} role="status">
-          {message}
-        </span>, statusTarget,
-      )}
       {store.status === 'synced-remote' ? (
         <div className="canvas-container">
           <CanvasBackgroundMode.Provider value={canvasBackground}>
             <Tldraw store={store} shapeUtils={shapeUtils} getShapeVisibility={mindmapShapeVisibility} licenseKey={import.meta.env.VITE_TLDRAW_LICENSE_KEY || undefined}
-              locale="zh-cn" maxAssetSize={maxAssetSize} options={options} components={components} overrides={overrides}>
+              locale="zh-cn" maxAssetSize={maxAssetSize} options={options} components={readOnly ? readComponents : editComponents} overrides={overrides}>
+              <CanvasInteractionMode readOnly={readOnly} />
               <CanvasViewportSync notebookId={notebookId} restoreGeneration={restoreGeneration} initialViewport={initialViewport} />
               <CanvasTransfer {...transfer} commandTarget={commandTarget} />
-              <CanvasCommands target={commandTarget} title={title} />
+              <CanvasCommands target={commandTarget} />
+              <CanvasExportBridge title={title} onExportReady={onExportReady} />
             </Tldraw>
           </CanvasBackgroundMode.Provider>
         </div>
@@ -181,4 +202,13 @@ function CanvasSession({ notebookId, restoreGeneration, initialViewport, canvasB
       )}
     </>
   )
+}
+
+function CanvasExportBridge({ title, onExportReady }: { title: string, onExportReady: CanvasProps['onExportReady'] }) {
+  const editor = useEditor()
+  useLayoutEffect(() => {
+    onExportReady(format => exportCanvas(editor, title, format))
+    return () => onExportReady(null)
+  }, [editor, onExportReady, title])
+  return null
 }

@@ -290,6 +290,10 @@ body { margin: 0; }
 .editor-title input { height: 37px; background: transparent; border-color: transparent; font-weight: 650; text-overflow: ellipsis; }
 .editor-title input:hover, .editor-title input:focus { border-color: var(--line); }
 .editor-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.editor-mode-toggle { border-radius: 999px; }
+.editor-mode-enter, .editor-mode-enter:hover:not(:disabled) {
+  background: var(--accent-soft); border-color: var(--accent); color: var(--accent);
+}
 .editor-tools .canvas-background-picker { display: inline-flex; align-items: center; gap: 5px; padding-inline: 5px; white-space: nowrap; }
 .canvas-background-picker select { width: auto; height: 38px; padding-inline: 7px; font-size: .875rem; }
 .canvas-command-bar { display: flex; flex: 0 0 100%; flex-wrap: wrap; gap: 5px; }
@@ -299,6 +303,12 @@ body { margin: 0; }
 .canvas-export-menu summary::-webkit-details-marker { display: none; }
 .canvas-export-options { position: absolute; z-index: 3; top: calc(100% + 5px); left: 0; display: grid; gap: 4px;
   min-width: 106px; padding: 5px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+.notebook-menu-section, .notebook-menu-close { margin-block: 12px; }
+.notebook-menu-heading { margin-bottom: 5px; font-size: .875rem; font-weight: 650; }
+.notebook-menu-grid { display: flex; flex-wrap: wrap; gap: 5px; }
+.notebook-menu-grid .button { flex: 1; gap: 4px; padding-inline: 6px; font-size: .8125rem; }
+.notebook-menu-grid [aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.notebook-menu-section p { margin: 6px 0 0; }
 .canvas-link-dialog, .snapshot-list { display: grid; gap: 10px; }
 .snapshot-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 12px 0; }
 .snapshot-form label { flex: 1; min-width: 150px; }
@@ -309,7 +319,7 @@ body { margin: 0; }
 .snapshot-list li > div { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 .snapshot-list time { color: var(--muted); font-size: .76rem; }
 .dialog .snapshot-feedback { color: var(--accent); }
-.sync-status { display: inline-flex; align-items: center; gap: 5px; color: #87580e; font-size: .75rem; }
+.sync-status { display: inline-flex; align-items: center; gap: 5px; color: #87580e; font-size: .75rem; white-space: nowrap; }
 .sync-status::before { content: ''; flex: 0 0 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .sync-status[data-status=synced] { color: #25834f; }
 .sync-status[data-status=offline] { color: var(--error); }
@@ -333,9 +343,21 @@ body { margin: 0; }
   .settings-section { padding: 13px; }
   .settings-row { align-items: flex-start; }
   .notebooks-pane { padding: 14px; }
-  .editor-topbar { flex-wrap: wrap; padding-inline: 9px; }
-  .editor-tools { flex: 0 0 100%; justify-content: end; }
-  .editor-tools > :first-child { margin-right: auto; }
+  .editor-topbar-mobile { min-height: 51px; flex-wrap: nowrap; padding: 6px 8px; }
+  .editor-topbar-mobile > .icon-button, .mobile-editor-controls .icon-button { flex: none; width: 36px; }
+  .mobile-editor-identity { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
+  .mobile-editor-identity h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sync-status-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .sync-status-dot::before { content: none; }
+  .mobile-editor-controls { flex: none; display: flex; align-items: center; gap: 4px; }
+  .mobile-editor-controls .editor-mode-toggle { padding-inline: 8px; gap: 4px; }
+  .mobile-editor-strip {
+    display: flex; flex: none; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none;
+    gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--surface);
+  }
+  .mobile-editor-strip::-webkit-scrollbar { display: none; }
+  .mobile-editor-strip > div { display: contents; }
+  .mobile-editor-strip .button { flex: none; white-space: nowrap; }
   .drawer { position: absolute; z-index: 2; inset: 0 0 0 auto; width: min(380px, 94%); box-shadow: -6px 0 18px #22252218; }
 }
 

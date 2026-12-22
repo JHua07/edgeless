@@ -2,6 +2,7 @@ import type { Folder, Notebook, UpdateNotebookRequest } from '@edgeless/shared'
 import { useMutation } from '@tanstack/react-query'
 import { Archive, ChevronRight, Ellipsis, FolderInput, Pencil, Pin, RotateCcw, Tags, Trash2 } from 'lucide-react'
 import { useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { api } from '../../api'
 import { useNotebookCache } from './queries'
 import { WorkspaceDialog } from './workspace-dialog'
@@ -17,14 +18,15 @@ const actionTitles: Record<Action, string> = {
   delete: '彻底删除',
 }
 
-export function NotebookActions({ notebook, folders, editor = false, onRemove, confirmRemove }: {
+export function NotebookActions({ notebook, folders, editor = false, menu, onRemove, confirmRemove }: {
   notebook: Notebook
   folders: Folder[]
   editor?: boolean
+  menu?: { children: ReactNode, returnFocus: HTMLElement | null, close: () => void }
   onRemove: (id: string) => void
   confirmRemove?: (id: string) => boolean
 }) {
-  const [action, setAction] = useState<Action | null>(null)
+  const [action, setAction] = useState<Action | null>(menu ? 'menu' : null)
   const trigger = useRef<HTMLElement | null>(null)
   const cache = useNotebookCache()
   const trashed = notebook.deletedAt !== null
@@ -40,8 +42,12 @@ export function NotebookActions({ notebook, folders, editor = false, onRemove, c
           : await api.updateNotebook(notebook.id, operation))
       }
     },
-    onSuccess: () => setAction(null),
+    onSuccess: finishAction,
   })
+
+  function finishAction() {
+    setAction(menu ? 'menu' : null)
+  }
 
   function open(next: Action, source: HTMLElement) {
     trigger.current = source
@@ -74,7 +80,7 @@ export function NotebookActions({ notebook, folders, editor = false, onRemove, c
             onClick={event => open('delete', event.currentTarget)}>彻底删除</button>
         </>
       )}
-      {!editor && (
+      {!editor && !menu && (
         <button type="button" className="icon-button notebook-more" aria-label={`${notebook.title}的操作`}
           title={actionTitles.menu} disabled={busy} onClick={event => open('menu', event.currentTarget)}>
           <Ellipsis size={18} />
@@ -82,32 +88,43 @@ export function NotebookActions({ notebook, folders, editor = false, onRemove, c
       )}
       {!action && error}
       {action && (
-        <WorkspaceDialog title={actionTitles[action]} returnFocus={trigger.current} busy={busy}
-          close={() => setAction(null)} description={
+        <WorkspaceDialog title={actionTitles[action]} returnFocus={menu?.returnFocus ?? trigger.current} busy={busy}
+          close={action === 'menu' && menu ? menu.close : finishAction} description={
             action === 'delete' ? `将永久删除「${notebook.title}」及其中的画布内容。此操作无法撤销。`
               : action === 'trash' ? `将「${notebook.title}」移入回收站后，可在回收站恢复。` : undefined
           }>
           {action === 'menu' && (
-            <div className="action-list">
-              {trashed ? (
-                <>
-                  <button className="nav-item" disabled={busy} onClick={restore}><RotateCcw size={16} />恢复</button>
-                  <button className="nav-item danger" disabled={busy} onClick={() => setAction('delete')}><Trash2 size={16} />彻底删除</button>
-                </>
-              ) : (
-                <>
-                  <button className="nav-item" disabled={busy} onClick={togglePin}><Pin size={16} />{pinLabel}</button>
-                  <button className="nav-item" disabled={busy} onClick={() => setAction('rename')}><Pencil size={16} />重命名<ChevronRight size={15} /></button>
-                  <button className="nav-item" disabled={busy} onClick={() => setAction('move')}><FolderInput size={16} />移动到文件夹<ChevronRight size={15} /></button>
-                  <button className="nav-item" disabled={busy} onClick={() => setAction('tags')}><Tags size={16} />管理标签<ChevronRight size={15} /></button>
-                  <button className="nav-item danger" disabled={busy} onClick={() => setAction('trash')}><Archive size={16} />移入回收站</button>
-                </>
-              )}
-            </div>
+            <>
+              {menu?.children}
+              {menu && <h3 className="notebook-menu-heading">笔记本管理</h3>}
+              <div className="action-list">
+                {trashed ? (
+                  <>
+                    <button className="nav-item" disabled={busy} onClick={restore}><RotateCcw size={16} />恢复</button>
+                    <button className="nav-item danger" disabled={busy} onClick={() => setAction('delete')}><Trash2 size={16} />彻底删除</button>
+                  </>
+                ) : (
+                  <>
+                    <button className="nav-item" disabled={busy} onClick={togglePin}><Pin size={16} />{pinLabel}</button>
+                    <button className="nav-item" disabled={busy} onClick={() => setAction('rename')}><Pencil size={16} />重命名<ChevronRight size={15} /></button>
+                    {menu ? <button className="nav-item" disabled={busy} onClick={() => setAction('organize')}>
+                      <Tags size={16} />文件夹与标签<ChevronRight size={15} />
+                    </button> : <>
+                      <button className="nav-item" disabled={busy} onClick={() => setAction('move')}><FolderInput size={16} />移动到文件夹<ChevronRight size={15} /></button>
+                      <button className="nav-item" disabled={busy} onClick={() => setAction('tags')}><Tags size={16} />管理标签<ChevronRight size={15} /></button>
+                    </>}
+                    <button className="nav-item danger" disabled={busy} onClick={() => setAction('trash')}><Archive size={16} />移入回收站</button>
+                  </>
+                )}
+              </div>
+              {menu && <div className="dialog-actions notebook-menu-close">
+                <button type="button" className="button" disabled={busy} onClick={menu.close}>关闭</button>
+              </div>}
+            </>
           )}
           {(action === 'trash' || action === 'delete') && (
             <div className="dialog-actions">
-              <button className="button" disabled={busy} onClick={() => setAction(null)}>取消</button>
+              <button className="button" disabled={busy} onClick={finishAction}>取消</button>
               <button className="button danger" disabled={busy} onClick={() => {
                 if (confirmRemove?.(notebook.id) !== false) mutation.mutate(action)
               }}>{actionTitles[action]}</button>
@@ -115,7 +132,7 @@ export function NotebookActions({ notebook, folders, editor = false, onRemove, c
           )}
           {action !== 'menu' && action !== 'trash' && action !== 'delete' && (
             <NotebookFields key={action} action={action} notebook={notebook} folders={folders} busy={busy}
-              save={changes => mutation.mutate(changes)} cancel={() => setAction(null)} />
+              save={changes => mutation.mutate(changes)} cancel={finishAction} />
           )}
           {error}
         </WorkspaceDialog>

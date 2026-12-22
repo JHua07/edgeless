@@ -24,11 +24,11 @@ export function SnapshotHistory({ notebookId, synced }: { notebookId: string, sy
     <button type="button" className="button" ref={trigger} onClick={() => setOpen(true)}>
       <History size={15} aria-hidden="true" />历史版本
     </button>
-    {open && <HistoryDialog notebookId={notebookId} trigger={trigger.current} close={() => setOpen(false)} synced={synced} />}
+    {open && <SnapshotHistoryDialog notebookId={notebookId} trigger={trigger.current} close={() => setOpen(false)} synced={synced} />}
   </>
 }
 
-function HistoryDialog({ notebookId, trigger, close, synced }: {
+export function SnapshotHistoryDialog({ notebookId, trigger, close, synced }: {
   notebookId: string, trigger: HTMLElement | null, close: () => void, synced: boolean
 }) {
   const client = useQueryClient()

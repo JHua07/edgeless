@@ -1,13 +1,15 @@
 import type { CanvasBackground, DropWithAsset, Folder, Notebook } from '@edgeless/shared'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlignJustify, ArrowLeft, Archive, Grid2X2, Grip, Square } from 'lucide-react'
-import { Component, lazy, Suspense, useEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import { AlignJustify, ArrowLeft, Archive, BookOpen, Download, Ellipsis, Grid2X2, Grip, History, Inbox, Pencil, Search, Square } from 'lucide-react'
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { api, HttpError } from '../../api'
+import type { CanvasExport, CanvasExportFormat } from '../canvas/canvas-export'
+import type { CanvasSyncStatus } from '../canvas/notebook-canvas'
 import type { InsertCanvasDrop } from '../drops/drop-actions'
 import { NotebookActions } from './notebook-actions'
 import { notebookKey, notebookListsKey, useNotebookCache } from './queries'
-import { SnapshotHistory, snapshotRestoreKey } from './snapshot-history'
+import { SnapshotHistory, SnapshotHistoryDialog, snapshotRestoreKey } from './snapshot-history'
 
 const NotebookCanvas = lazy(() => import('../canvas/notebook-canvas'))
 const backgrounds = {
@@ -16,12 +18,21 @@ const backgrounds = {
   grid: { label: '网格', icon: Grid2X2 },
   lines: { label: '横线', icon: AlignJustify },
 } satisfies Record<CanvasBackground, { label: string, icon: typeof Square }>
+const backgroundOptions = Object.entries(backgrounds) as [CanvasBackground, typeof backgrounds[CanvasBackground]][]
+const syncMessages = {
+  synced: '已连接 · 实时同步',
+  waiting: '连接中…',
+  offline: '已断开，未同步更改可能会丢失',
+} satisfies Record<CanvasSyncStatus, string>
+const exportFormats = ['png', 'svg', 'pdf'] as const
 
 export function NotebookEditor({
-  id, folders, onBack, onRemove, confirmRemove, onUnsyncedRiskChange, onInsertChange, onEditingCheckChange, onDropSent, leading, trailing,
+  id, folders, mobile, onBack, onRemove, confirmRemove, onUnsyncedRiskChange, onInsertChange, onEditingCheckChange, onDropSent,
+  onOpenSearch, onToggleDrawer, drawerOpen, drawerToggleRef, leading, trailing,
 }: {
   id: string
   folders: Folder[]
+  mobile: boolean
   onBack: () => void
   onRemove: (id: string) => void
   confirmRemove: (id: string) => boolean
@@ -29,6 +40,10 @@ export function NotebookEditor({
   onInsertChange: (insert: InsertCanvasDrop | null) => void
   onEditingCheckChange: (check: (() => boolean) | null) => void
   onDropSent: (drop: DropWithAsset) => void
+  onOpenSearch: (target: HTMLElement | null) => void
+  onToggleDrawer: () => void
+  drawerOpen: boolean
+  drawerToggleRef: Ref<HTMLButtonElement>
   leading?: ReactNode
   trailing?: ReactNode
 }) {
@@ -38,16 +53,26 @@ export function NotebookEditor({
     queryFn: ({ signal }) => api.notebook(id, signal),
     refetchInterval: 30_000,
   })
-  const [statusTarget, setStatusTarget] = useState<HTMLDivElement | null>(null)
+  const [mode, setMode] = useState<'read' | 'edit'>(mobile ? 'read' : 'edit')
+  const [mobileDialog, setMobileDialog] = useState<'menu' | 'history' | null>(null)
+  const overflowTrigger = useRef<HTMLButtonElement>(null)
   const [transferTarget, setTransferTarget] = useState<HTMLDivElement | null>(null)
   const [commandTarget, setCommandTarget] = useState<HTMLDivElement | null>(null)
-  const [synced, setSynced] = useState(false)
+  const [syncStatus, setSyncStatus] = useState<CanvasSyncStatus>('waiting')
+  const [exportAction, setExportAction] = useState<CanvasExport | null>(null)
+  const [exporting, setExporting] = useState(false)
+  const [exportFeedback, setExportFeedback] = useState<{ message: string, error?: boolean } | null>(null)
+  const onExportReady = useCallback((action: CanvasExport | null) => setExportAction(() => action), [])
   const [restoreNotice, setRestoreNotice] = useState(false)
   const localRestore = useIsMutating({ mutationKey: snapshotRestoreKey(id) }) > 0
   const lastGeneration = useRef<{ id: string, value: number }>(null)
   const missing = metadata.error instanceof HttpError && metadata.error.status === 404
   const notebook = metadata.isFetchedAfterMount && !missing ? metadata.data : undefined
   const trashed = notebook && notebook.deletedAt !== null
+  const available = notebook && !trashed
+  const readOnly = mode === 'read'
+  const showCommands = available && !readOnly
+  const syncMessage = syncMessages[syncStatus]
   const generation = notebook?.restoreGeneration
   const saveBackground = useMutation({
     mutationFn: (canvasBackground: CanvasBackground) => api.updateNotebook(id, { canvasBackground }),
@@ -83,29 +108,135 @@ export function NotebookEditor({
     return () => window.clearTimeout(timer)
   }, [backgroundError, resetBackground])
 
+  useEffect(() => {
+    if (!exportFeedback) return
+    const timer = window.setTimeout(() => setExportFeedback(null), 5_000)
+    return () => window.clearTimeout(timer)
+  }, [exportFeedback])
+
+  async function download(format: CanvasExportFormat) {
+    if (!exportAction || exporting) return
+    setExportFeedback(null)
+    setExporting(true)
+    try {
+      if (!await exportAction(format)) setExportFeedback({ message: '画布还是空的，添加内容后即可导出。' })
+    } catch {
+      setExportFeedback({ message: '导出失败，请稍后重试。', error: true })
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const modeToggle = <button type="button" className={`button editor-mode-toggle${readOnly ? ' editor-mode-enter' : ''}`}
+    title={readOnly ? '切换到编辑模式' : '切换到阅读模式'} onClick={() => setMode(readOnly ? 'edit' : 'read')}>
+    {readOnly ? <Pencil size={15} aria-hidden="true" /> : <BookOpen size={15} aria-hidden="true" />}
+    {readOnly ? '编辑' : '阅读'}
+  </button>
+  const exportButtons = exportFormats.map(format => <button key={format} type="button" className="button"
+    disabled={!exportAction || exporting} onClick={event => {
+      const menu = event.currentTarget.closest('details')
+      if (menu) {
+        menu.open = false
+        menu.querySelector('summary')?.focus()
+      }
+      void download(format)
+    }}>导出 {format.toUpperCase()}</button>)
+
   return (
     <>
-      <header className="topbar editor-topbar">
+      {mobile ? <header className="topbar editor-topbar editor-topbar-mobile">
+        <button type="button" className="icon-button" onClick={onBack} aria-label="返回列表" title="返回列表">
+          <ArrowLeft size={19} aria-hidden="true" />
+        </button>
+        <div className="mobile-editor-identity">
+          {available && <span className="sync-status sync-status-dot" data-status={syncStatus}
+            role="status" aria-label={syncMessage} title={syncMessage} />}
+          <h1 title={notebook?.title}>{notebook?.title ?? '笔记本'}</h1>
+        </div>
+        <div className="mobile-editor-controls">
+          {available && modeToggle}
+          <button type="button" className="icon-button drawer-toggle" ref={drawerToggleRef} onClick={onToggleDrawer}
+            aria-label="中转站" title="中转站" aria-expanded={drawerOpen} aria-controls={drawerOpen ? 'drop-drawer' : undefined}>
+            <Inbox size={18} aria-hidden="true" />
+          </button>
+          {available && <button type="button" className="icon-button" ref={overflowTrigger} onClick={() => setMobileDialog('menu')}
+            aria-label="更多操作" title="更多操作" aria-haspopup="dialog">
+            <Ellipsis size={19} aria-hidden="true" />
+          </button>}
+        </div>
+      </header> : <header className="topbar editor-topbar">
         {leading}
-        <button className="button back-button" onClick={onBack}><ArrowLeft size={17} />返回列表</button>
-        {notebook && !trashed ? <NotebookTitle notebook={notebook} /> : <h1>{notebook?.title ?? '笔记本'}</h1>}
-        {notebook && !trashed && <div className="editor-tools">
-          <div ref={setStatusTarget} />
-          <div ref={setTransferTarget} />
+        <button type="button" className="button back-button" onClick={onBack}><ArrowLeft size={17} aria-hidden="true" />返回列表</button>
+        {available && !readOnly ? <NotebookTitle notebook={notebook} /> : <h1 title={notebook?.title}>{notebook?.title ?? '笔记本'}</h1>}
+        {available && <div className="editor-tools">
+          <span className="sync-status" data-status={syncStatus} role="status">{syncMessage}</span>
+          {modeToggle}
+          {showCommands && <div ref={setTransferTarget} />}
           <label className="canvas-background-picker">
             <BackgroundIcon size={15} aria-hidden="true" />背景
             <select value={background} disabled={saveBackground.isPending} onChange={event => {
               saveBackground.mutate(event.currentTarget.value as CanvasBackground)
             }}>
-              {Object.entries(backgrounds).map(([mode, { label }]) => <option key={mode} value={mode}>{label}</option>)}
+              {backgroundOptions.map(([value, { label }]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
-          <SnapshotHistory key={id} notebookId={id} synced={synced} />
+          <details className="canvas-export-menu" onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
+          }} onKeyDown={event => {
+            if (event.key === 'Escape' && event.currentTarget.open) {
+              event.preventDefault()
+              event.currentTarget.open = false
+              event.currentTarget.querySelector('summary')?.focus()
+            }
+          }}>
+            <summary className="button"><Download size={15} aria-hidden="true" />{exporting ? '正在导出…' : '导出'}</summary>
+            <div className="canvas-export-options">{exportButtons}</div>
+          </details>
+          <SnapshotHistory key={id} notebookId={id} synced={syncStatus === 'synced'} />
           <NotebookActions notebook={notebook} folders={folders} editor onRemove={onRemove} confirmRemove={confirmRemove} />
         </div>}
         {trailing}
-        {notebook && !trashed && <div className="canvas-command-bar" ref={setCommandTarget} />}
-      </header>
+        {showCommands && <div className="canvas-command-bar" ref={setCommandTarget} />}
+      </header>}
+      {mobile && showCommands && <div className="mobile-editor-strip" role="group" aria-label="画布编辑工具">
+        <div ref={setCommandTarget} />
+        <div ref={setTransferTarget} />
+      </div>}
+      {mobile && available && mobileDialog === 'menu' && <NotebookActions notebook={notebook} folders={folders}
+        onRemove={onRemove} confirmRemove={confirmRemove} menu={{
+          returnFocus: overflowTrigger.current,
+          close: () => setMobileDialog(null),
+          children: <>
+            <div className="sync-status" data-status={syncStatus} role="status">{syncMessage}</div>
+            <section className="notebook-menu-section">
+              <h3 className="notebook-menu-heading">画布背景</h3>
+              <div className="notebook-menu-grid">
+                {backgroundOptions.map(([value, { label, icon: Icon }]) => <button key={value} type="button" className="button"
+                  aria-pressed={background === value} disabled={saveBackground.isPending} onClick={() => saveBackground.mutate(value)}>
+                  <Icon size={15} aria-hidden="true" />{label}
+                </button>)}
+              </div>
+            </section>
+            <section className="notebook-menu-section">
+              <h3 className="notebook-menu-heading">导出画布</h3>
+              <div className="notebook-menu-grid">{exportButtons}</div>
+              {exporting && <p role="status">正在导出…</p>}
+              {exportFeedback && <p role={exportFeedback.error ? 'alert' : 'status'}
+                className={exportFeedback.error ? 'action-error' : undefined}>{exportFeedback.message}</p>}
+            </section>
+            <div className="action-list notebook-menu-section">
+              <button type="button" className="nav-item" onClick={() => setMobileDialog('history')}>
+                <History size={16} aria-hidden="true" />历史版本
+              </button>
+              <button type="button" className="nav-item" onClick={() => {
+                setMobileDialog(null)
+                onOpenSearch(overflowTrigger.current)
+              }}><Search size={16} aria-hidden="true" />搜索</button>
+            </div>
+          </>,
+        }} />}
+      {mobile && available && mobileDialog === 'history' && <SnapshotHistoryDialog notebookId={id}
+        trigger={overflowTrigger.current} close={() => setMobileDialog(null)} synced={syncStatus === 'synced'} />}
       {!notebook ? (
         <div className="canvas-message">
           {metadata.isError ? (
@@ -127,8 +258,10 @@ export function NotebookEditor({
       ) : (
         <CanvasBoundary key={id}>
           <Suspense fallback={<div className="canvas-message" role="status">正在加载画布工具…</div>}>
-            <NotebookCanvas notebookId={id} title={notebook.title} statusTarget={statusTarget} transferTarget={transferTarget} commandTarget={commandTarget}
-              restoreGeneration={notebook.restoreGeneration} initialViewport={notebook.viewport} canvasBackground={background} onSyncedChange={setSynced}
+            <NotebookCanvas notebookId={id} title={notebook.title} readOnly={readOnly}
+              transferTarget={showCommands ? transferTarget : null} commandTarget={showCommands ? commandTarget : null}
+              restoreGeneration={notebook.restoreGeneration} initialViewport={notebook.viewport} canvasBackground={background}
+              onSyncStatusChange={setSyncStatus} onExportReady={onExportReady}
               onUnsyncedRiskChange={onUnsyncedRiskChange} onInsertChange={onInsertChange}
               onEditingCheckChange={onEditingCheckChange} onDropSent={onDropSent} />
           </Suspense>
@@ -136,6 +269,9 @@ export function NotebookEditor({
       )}
       {restoreNotice && <div className="toast" role="status">其他设备已回滚历史版本，画布已刷新</div>}
       {backgroundError && <div className="toast" role="alert">背景保存失败，请重试。</div>}
+      {exportFeedback && !(mobile && mobileDialog === 'menu') && <div className="toast" role={exportFeedback.error ? 'alert' : 'status'}>
+        {exportFeedback.message}
+      </div>}
     </>
   )
 }

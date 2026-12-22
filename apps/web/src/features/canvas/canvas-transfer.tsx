@@ -287,7 +287,7 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckC
       addToast({ title: 'PDF 页面已导入画布。', severity: 'success' })
     }} />}
     {transferTarget && createPortal(
-    <button className="button" disabled={!hasSelection || sending} onClick={() => void sendSelection()}>
+    <button className="button" disabled={readonly || !hasSelection || sending} onClick={() => void sendSelection()}>
       <Send size={15} aria-hidden="true" />{sending ? '正在发送…' : '发送到中转站'}
     </button>, transferTarget,
     )}

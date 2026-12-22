@@ -199,7 +199,7 @@ function Workspace({ session, onSignOut }: ShellProps) {
       <PanelLeft size={19} aria-hidden="true" />
     </button>
   )
-  const drawerToggle = (!mobile || editorId !== null) && (
+  const drawerToggle = !mobile && (
     <button ref={drawerToggleRef} className="button drawer-toggle" aria-expanded={drawerOpen}
       aria-controls={drawerOpen ? 'drop-drawer' : undefined} onClick={toggleDrawer}>
       <Inbox size={17} aria-hidden="true" />中转站
@@ -248,8 +248,9 @@ function Workspace({ session, onSignOut }: ShellProps) {
         <div className="workspace-body">
           <main ref={mainPane} tabIndex={-1} className={`main-pane ${editorId ? 'editor-pane' : showNotebooks ? 'notebooks-pane'
             : view === 'settings' ? 'settings-pane' : ''}`}>
-            {editorId && <NotebookEditor key={editorId} id={editorId} folders={folders} leading={sidebarToggle}
-              trailing={<>{searchButton}{drawerToggle}</>}
+            {editorId && <NotebookEditor key={editorId} id={editorId} folders={folders} mobile={mobile} leading={sidebarToggle}
+              trailing={!mobile && <>{searchButton}{drawerToggle}</>}
+              onOpenSearch={openSearch} onToggleDrawer={toggleDrawer} drawerOpen={drawerOpen} drawerToggleRef={drawerToggleRef}
               onBack={() => {
                 if (!confirmLeavingCanvas()) return
                 setNotebookId(null)

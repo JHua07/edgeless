@@ -1,6 +1,7 @@
 import type { Editor } from 'tldraw'
 
 export type CanvasExportFormat = 'png' | 'svg' | 'pdf'
+export type CanvasExport = (format: CanvasExportFormat) => Promise<boolean>
 
 export async function exportCanvas(editor: Editor, title: string, format: CanvasExportFormat) {
   const ids = editor.getCurrentPageShapes().filter(shape => !editor.isShapeHidden(shape)).map(shape => shape.id)

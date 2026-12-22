@@ -105,6 +105,7 @@ const event = (socket: WebSocket) => message(socket).then(value => dropWsEventSc
 it('upgrades a version 2 database with drops and preserves its sequence and content', () => {
   const sql = app.db.$client
   sql.exec("DROP TABLE snapshot_asset_refs; ALTER TABLE notebooks DROP COLUMN restore_generation; " +
+    "ALTER TABLE notebooks DROP COLUMN canvas_background; ALTER TABLE notebooks DROP COLUMN viewport_json; " +
     "ALTER TABLE drops DROP COLUMN file_size; ALTER TABLE drops DROP COLUMN file_name; " +
     "ALTER TABLE assets DROP COLUMN visibility_changed_at; ALTER TABLE drops DROP COLUMN declared_sha256; " +
     "DROP INDEX idx_drops_asset; DROP INDEX idx_notebooks_thumb; DELETE FROM schema_migrations WHERE version>=3; " +

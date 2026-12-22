@@ -120,6 +120,7 @@ it('serves health and initializes WAL, FTS5 and all metadata tables idempotently
     { version: 3, name: '0003_m2_drop_meta' },
     { version: 4, name: '0004_m2_asset_visibility_ts' },
     { version: 5, name: '0005_m3_snapshot_refs_and_gen' },
+    { version: 6, name: '0006_canvas_background_and_viewport' },
   ])
   const indexes = sqlite.prepare("SELECT name FROM sqlite_master WHERE type='index'").pluck().all()
   expect(indexes).toEqual(expect.arrayContaining([

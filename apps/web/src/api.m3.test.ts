@@ -8,6 +8,7 @@ it('读取、保存和恢复笔记本快照，保留版本 ID 及回滚前备份
   const notebook: Notebook = {
     id: 'notebook/id', title: '笔记本', folderId: null, tags: [], updatedAt: 20,
     deletedAt: null, thumbAssetId: null, pinned: false, restoreGeneration: 0,
+    canvasBackground: 'plain', viewport: null,
   }
   const snapshot: NotebookSnapshot = { id: 42, notebookId: notebook.id, reason: 'manual:草稿', createdAt: 20 }
   const restored = { notebook: { ...notebook, restoreGeneration: 1 },

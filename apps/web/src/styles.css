@@ -290,6 +290,8 @@ body { margin: 0; }
 .editor-title input { height: 37px; background: transparent; border-color: transparent; font-weight: 650; text-overflow: ellipsis; }
 .editor-title input:hover, .editor-title input:focus { border-color: var(--line); }
 .editor-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.editor-tools .canvas-background-picker { display: inline-flex; align-items: center; gap: 5px; padding-inline: 5px; white-space: nowrap; }
+.canvas-background-picker select { width: auto; height: 38px; padding-inline: 7px; font-size: .875rem; }
 .canvas-command-bar { display: flex; flex: 0 0 100%; flex-wrap: wrap; gap: 5px; }
 .canvas-command-bar:empty { display: none; }
 .canvas-export-menu { position: relative; }
@@ -319,6 +321,7 @@ body { margin: 0; }
   font-size: .8rem;
 }
 .canvas-container { position: relative; isolation: isolate; display: flex; flex: 1; min-height: 0; }
+.notebook-canvas-background { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; background: #ffffff; }
 .canvas-message { display: grid; flex: 1; justify-items: center; align-content: center; gap: 10px; padding: 22px; text-align: center; }
 
 @media (768px <= width < 1024px) {

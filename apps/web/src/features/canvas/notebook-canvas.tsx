@@ -3,22 +3,28 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Tldraw } from 'tldraw'
-import type { TldrawOptions } from 'tldraw'
+import type { TldrawOptions, TLUiOverrides } from 'tldraw'
 import 'tldraw/tldraw.css'
 import './file-shape.css'
 import './canvas-shapes.css'
 import { api } from '../../api'
-import type { Notebook } from '@edgeless/shared'
+import type { CanvasBackground, Notebook, NotebookViewport } from '@edgeless/shared'
 import { notebookKey, notebookListsKey } from '../notebooks/queries'
 import { createEdgelessAssetStore, maxAssetSize } from './asset-store'
+import { CanvasBackgroundMode, NotebookCanvasBackground } from './canvas-background'
 import { CanvasTransfer } from './canvas-transfer'
 import { CanvasCommands } from './canvas-commands'
+import { CanvasViewportSync } from './canvas-viewport'
 import type { CanvasTransferProps } from './canvas-transfer'
 import { shapeUtils, syncedShapeUtils } from './shape-utils'
 import { mindmapShapeVisibility } from './shapes/mindmap/mindmap-actions'
 import { isPdfFile } from './shapes/pdf/pdf-range'
 
 const assets = createEdgelessAssetStore()
+const components = { Background: NotebookCanvasBackground, Grid: null }
+const overrides: TLUiOverrides = {
+  translations: { 'zh-cn': { 'action.toggle-grid': '切换网格吸附', 'action.toggle-grid.menu': '网格吸附' } },
+}
 const options: Partial<TldrawOptions> = {
   onClipboardPasteRaw(info) {
     if (info.source !== 'native-event') return
@@ -33,6 +39,8 @@ const options: Partial<TldrawOptions> = {
 type CanvasProps = CanvasTransferProps & {
   notebookId: string
   restoreGeneration: number
+  initialViewport: NotebookViewport | null
+  canvasBackground: CanvasBackground
   statusTarget: HTMLElement | null
   commandTarget: HTMLElement | null
   title: string
@@ -62,7 +70,7 @@ export default function NotebookCanvas(props: CanvasProps) {
   )
 }
 
-function CanvasSession({ notebookId, restoreGeneration, statusTarget, commandTarget, title,
+function CanvasSession({ notebookId, restoreGeneration, initialViewport, canvasBackground, statusTarget, commandTarget, title,
   onUnsyncedRiskChange, onSyncedChange, retry, ...transfer }: CanvasProps & { retry: () => void }) {
   const client = useQueryClient()
   const connectionCheck = useRef<AbortController>(null)
@@ -152,11 +160,14 @@ function CanvasSession({ notebookId, restoreGeneration, statusTarget, commandTar
       )}
       {store.status === 'synced-remote' ? (
         <div className="canvas-container">
-          <Tldraw store={store} shapeUtils={shapeUtils} getShapeVisibility={mindmapShapeVisibility} licenseKey={import.meta.env.VITE_TLDRAW_LICENSE_KEY || undefined}
-            locale="zh-cn" maxAssetSize={maxAssetSize} options={options}>
-            <CanvasTransfer {...transfer} commandTarget={commandTarget} />
-            <CanvasCommands target={commandTarget} title={title} />
-          </Tldraw>
+          <CanvasBackgroundMode.Provider value={canvasBackground}>
+            <Tldraw store={store} shapeUtils={shapeUtils} getShapeVisibility={mindmapShapeVisibility} licenseKey={import.meta.env.VITE_TLDRAW_LICENSE_KEY || undefined}
+              locale="zh-cn" maxAssetSize={maxAssetSize} options={options} components={components} overrides={overrides}>
+              <CanvasViewportSync notebookId={notebookId} restoreGeneration={restoreGeneration} initialViewport={initialViewport} />
+              <CanvasTransfer {...transfer} commandTarget={commandTarget} />
+              <CanvasCommands target={commandTarget} title={title} />
+            </Tldraw>
+          </CanvasBackgroundMode.Provider>
         </div>
       ) : (
         <div className="canvas-message">

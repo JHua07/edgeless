@@ -198,7 +198,8 @@ it('backfills v4 history once, tolerating corrupt blobs and missing asset IDs', 
   const sql = app.db.$client
   const asset = await ingestAssetBuffer(app, Buffer.from('file'), 'file', { defaultVisibility: 'private' })
   sql.exec('DROP TABLE snapshot_asset_refs; ALTER TABLE notebooks DROP COLUMN restore_generation; ' +
-    'DELETE FROM schema_migrations WHERE version=5')
+    'ALTER TABLE notebooks DROP COLUMN canvas_background; ALTER TABLE notebooks DROP COLUMN viewport_json; ' +
+    'DELETE FROM schema_migrations WHERE version>=5')
   const insert = sql.prepare("INSERT INTO notebook_snapshots VALUES (NULL, ?, ?, 'manual', 1)")
   insert.run(id, Buffer.from('{'))
   for (const state of [

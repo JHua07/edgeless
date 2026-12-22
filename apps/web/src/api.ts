@@ -29,7 +29,7 @@ import type {
   DropInitRequest, DropInitResponse, DropListQuery, DropListResponse, DropWithAsset, PublicUploadResponse,
   UpdateAppSettingsRequest, UpdateAssetRequest, UpdateDropRequest,
   Asset, AssetUploadResponse, CreateApiTokenRequest, CreateFolderRequest, CreateNotebookRequest,
-  Folder, LoginRequest, Notebook, NotebookListQuery, UpdateFolderRequest, UpdateNotebookRequest,
+  Folder, LoginRequest, Notebook, NotebookListQuery, NotebookViewport, UpdateFolderRequest, UpdateNotebookRequest,
   CreateSnapshotRequest, NotebookSnapshot, RestoreSnapshotResponse, UnfurlRequest, UnfurlResponse,
   SearchScope, SearchResponse,
 } from '@edgeless/shared'
@@ -89,6 +89,15 @@ function json(body: unknown, method: 'POST' | 'PATCH' = 'POST'): RequestInit {
 
 const tokenListSchema = apiTokenInfoSchema.array()
 const resource = (collection: string, id: string) => `/api/${collection}/${encodeURIComponent(id)}`
+
+type ViewportWrite = {
+  viewport: NotebookViewport
+  restoreGeneration: number
+  result: Promise<boolean>
+  readonly sent: boolean
+  saved?: boolean
+}
+const viewportWrites = new Map<string, ViewportWrite>()
 
 export function assetContentUrl(id: string, variant?: 'preview' | 'thumb' | 'raw') {
   return `${resource('assets', id)}/content${variant ? `?variant=${variant}` : ''}`
@@ -198,10 +207,47 @@ export const api = {
   },
   createNotebook: (body: CreateNotebookRequest = {}): Promise<Notebook> =>
     read('/api/notebooks', notebookSchema, json(createNotebookRequestSchema.parse(body))),
-  notebook: (id: string, signal?: AbortSignal): Promise<Notebook> =>
-    read(resource('notebooks', id), notebookSchema, { signal }),
+  async notebook(id: string, signal?: AbortSignal): Promise<Notebook> {
+    const startedWith = viewportWrites.get(id)
+    const notebook = await read(resource('notebooks', id), notebookSchema, { signal })
+    const write = viewportWrites.get(id) ?? startedWith
+    // A notebook can be reopened while its previous canvas is flushing the focus.
+    if (write?.restoreGeneration === notebook.restoreGeneration && write.saved !== false) {
+      return { ...notebook, viewport: write.viewport }
+    }
+    return notebook
+  },
   updateNotebook: (id: string, body: UpdateNotebookRequest): Promise<Notebook> =>
     read(resource('notebooks', id), notebookSchema, json(updateNotebookRequestSchema.parse(body), 'PATCH')),
+  updateNotebookViewport(id: string, viewport: NotebookViewport, restoreGeneration: number, flushImmediately: boolean) {
+    const previous = viewportWrites.get(id)
+    if (previous?.sent && previous.restoreGeneration === restoreGeneration && previous.viewport.x === viewport.x
+      && previous.viewport.y === viewport.y && previous.viewport.z === viewport.z && previous.viewport.pageId === viewport.pageId) {
+      return previous.result
+    }
+
+    let sent = false
+    const send = async () => {
+      sent = true
+      // Use fetch directly so a background write cannot trigger sign-out during teardown.
+      const response = await fetch(resource('notebooks', id), {
+        ...json({ viewport }, 'PATCH'), credentials: 'same-origin', keepalive: true,
+      })
+      return response.ok
+    }
+    // Coalesce waiting saves. On page exit, start the latest write before the browser freezes scripts.
+    const request = previous && !flushImmediately
+      ? previous.result.then(() => viewportWrites.get(id) === write && send())
+      : send()
+    const result = request.catch(() => false).then(saved => {
+      write.saved = saved
+      if (viewportWrites.get(id) === write) viewportWrites.delete(id)
+      return saved
+    })
+    const write: ViewportWrite = { viewport, restoreGeneration, result, get sent() { return sent } }
+    viewportWrites.set(id, write)
+    return result
+  },
   deleteNotebook: (id: string, permanent = false) =>
     request(`${resource('notebooks', id)}${permanent ? '?permanent=1' : ''}`, { method: 'DELETE' }),
   restoreNotebook: (id: string): Promise<Notebook> =>

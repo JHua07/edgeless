@@ -13,6 +13,7 @@ import sharp from 'sharp'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
 import { buildApp } from '../src/app.js'
+import { migrate } from '../src/db/migrate.js'
 import { ingestAssetBuffer } from '../src/modules/assets/ingest.js'
 import { hashPassword } from '../src/modules/auth/password.js'
 import { runOrphanAssetGc } from '../src/modules/backup/index.js'
@@ -59,7 +60,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-const api = (method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object) =>
+const api = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: object) =>
   app.inject({ method, url, payload, headers })
 const notebook = async (title: string): Promise<string> =>
   (await api('POST', '/api/notebooks', { title })).json().id
@@ -98,6 +99,72 @@ function shape(type: string, index: string, props: object) {
     x: 0, y: 0, rotation: 0, isLocked: false, opacity: 1, meta: {}, props,
   }
 }
+
+it('upgrades v5 notebooks with a plain background and no saved viewport', async () => {
+  const sql = app.db.$client
+  sql.exec(`
+    ALTER TABLE notebooks DROP COLUMN canvas_background;
+    ALTER TABLE notebooks DROP COLUMN viewport_json;
+    DELETE FROM schema_migrations WHERE version = 6;
+    INSERT INTO notebooks(id, title, updated_at, restore_generation) VALUES ('legacy', 'Old notes', 123, 2);
+  `)
+  migrate(sql)
+  migrate(sql)
+  expect((await api('GET', '/api/notebooks/legacy')).json()).toMatchObject({
+    id: 'legacy', title: 'Old notes', updatedAt: 123, restoreGeneration: 2,
+    canvasBackground: 'plain', viewport: null,
+  })
+  expect(() => sql.exec("UPDATE notebooks SET canvas_background = 'invalid'")).toThrow(/CHECK constraint failed/)
+})
+
+it('defaults, sets and validates notebook backgrounds and counts background changes as edits', async () => {
+  const created = (await api('POST', '/api/notebooks', {})).json()
+  expect(created).toMatchObject({ canvasBackground: 'plain', viewport: null })
+  const url = '/api/notebooks/' + created.id
+  const clock = vi.spyOn(Date, 'now')
+  let updatedAt = created.updatedAt
+  for (const canvasBackground of ['dots', 'grid', 'lines', 'plain']) {
+    clock.mockReturnValue(++updatedAt)
+    expect((await api('PATCH', url, { canvasBackground })).json()).toMatchObject({ canvasBackground, updatedAt })
+  }
+  expect((await api('POST', '/api/notebooks', { canvasBackground: 'invalid' })).statusCode).toBe(400)
+  expect((await api('PATCH', url, { canvasBackground: 'invalid' })).statusCode).toBe(400)
+})
+
+it('saves and clears a viewport without changing edit time or notebook order', async () => {
+  const created = (await api('POST', '/api/notebooks', { title: 'Atlas', canvasBackground: 'dots' })).json()
+  expect(created.canvasBackground).toBe('dots')
+  const url = '/api/notebooks/' + created.id
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(created.updatedAt + 1000)
+  const newer = await notebook('Newer')
+  clock.mockReturnValue(created.updatedAt + 2000)
+  const viewport = { x: -15.5, y: 90, z: 1.25, pageId: 'page:page' }
+  const saved = { ...created, viewport }
+  expect((await api('PATCH', url, { viewport })).json()).toEqual(saved)
+  for (const z of [0, 0.019, 33, NaN]) {
+    expect((await api('PATCH', url, { viewport: { ...viewport, z } })).statusCode).toBe(400)
+  }
+  expect((await api('GET', url)).json()).toEqual(saved)
+  expect((await api('GET', '/api/notebooks')).json()).toMatchObject([{ id: newer, viewport: null }, saved])
+  expect((await search('Atlas')).notebooks[0]?.notebook).toEqual(saved)
+  expect((await api('PATCH', url, { viewport: null })).json()).toEqual(created)
+  expect((await api('GET', url)).json()).toEqual(created)
+  expect((await api('PATCH', url, { viewport, title: 'Map' })).json()).toMatchObject({
+    viewport, title: 'Map', updatedAt: created.updatedAt + 2000,
+  })
+})
+
+it('keeps current notebook background and camera through trash and snapshot restores', async () => {
+  const id = await notebook('Restore')
+  const url = '/api/notebooks/' + id
+  const snapshot = (await api('POST', url + '/snapshots')).json()
+  const settings = { canvasBackground: 'grid', viewport: { x: 0, y: 1, z: 0.02 } }
+  expect((await api('PATCH', url, settings)).json()).toMatchObject(settings)
+  expect((await api('DELETE', url)).statusCode).toBe(204)
+  expect((await api('POST', url + '/restore')).json()).toMatchObject(settings)
+  const restored = await api('POST', url + '/snapshots/' + snapshot.id + '/restore')
+  expect(restored.json().notebook).toMatchObject(settings)
+})
 
 it('rejects invalid PDF page dimensions, counts and page ranges on puts and updates', () => {
   const type = createCanvasSchema().types.shape

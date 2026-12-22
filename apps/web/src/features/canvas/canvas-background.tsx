@@ -1,0 +1,50 @@
+import type { CanvasBackground } from '@edgeless/shared'
+import { createContext, useContext } from 'react'
+import { useEditor, useUniqueSafeId, useValue } from 'tldraw'
+
+export const CanvasBackgroundMode = createContext<CanvasBackground>('plain')
+
+export function backgroundScreenStep(mode: Exclude<CanvasBackground, 'plain'>, zoom: number) {
+  const baseStep = mode === 'lines' ? 32 : 24
+  const scale = 2 ** Math.round(Math.log2(1 / zoom))
+  return baseStep * scale * zoom
+}
+
+export function NotebookCanvasBackground() {
+  const mode = useContext(CanvasBackgroundMode)
+  return mode === 'plain'
+    ? <div className="notebook-canvas-background" aria-hidden="true" />
+    : <CanvasPattern mode={mode} />
+}
+
+function CanvasPattern({ mode }: { mode: Exclude<CanvasBackground, 'plain'> }) {
+  const editor = useEditor()
+  const { x, y, z } = useValue('canvas background camera', () => editor.getCamera(), [editor])
+  const id = useUniqueSafeId('notebook-background')
+  const majorId = useUniqueSafeId('notebook-background-major')
+  const step = backgroundScreenStep(mode, z)
+  const half = step / 2
+  const majorStep = step * 5
+  // Reduce the translation modulo the tile size to keep SVG coordinates small on long pans.
+  const translate = (tile: number) => `translate(${(x * z) % tile - half} ${(y * z) % tile - half})`
+
+  return (
+    <svg className="notebook-canvas-background" aria-hidden="true">
+      <defs>
+        <pattern id={id} width={step} height={step} patternUnits="userSpaceOnUse" patternTransform={translate(step)}>
+          {mode === 'dots' && <circle cx={half} cy={half} r={1} fill="#c7d0da" />}
+          {mode === 'lines' && <path d={`M0 ${half}H${step}`} stroke="#e3e9f0" shapeRendering="crispEdges" />}
+          {mode === 'grid' && <path d={`M0 ${half}H${step}M${half} 0V${step}`} stroke="#edf1f5" shapeRendering="crispEdges" />}
+        </pattern>
+        {mode === 'grid' && (
+          <pattern id={majorId} width={majorStep} height={majorStep} patternUnits="userSpaceOnUse"
+            patternTransform={translate(majorStep)}>
+            <path d={`M0 ${half}H${majorStep}M${half} 0V${majorStep}`} stroke="#dbe2ea" shapeRendering="crispEdges" />
+          </pattern>
+        )}
+      </defs>
+      <rect width="100%" height="100%" fill={`url(#${id})`} />
+      {mode === 'grid' && <rect width="100%" height="100%" fill={`url(#${majorId})`} />}
+    </svg>
+  )
+}

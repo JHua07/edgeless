@@ -155,8 +155,10 @@ export function registerNotebooks(app: FastifyInstance, sync: NotebookSyncManage
     const { id } = request.params
     if (state.get(id) !== null) return invalidState(reply, id, 'Cannot edit a trashed notebook')
     if (!validLinks(data)) return fail(reply, 400, 'INVALID_REQUEST', 'Invalid folder or thumbnail')
+    // Moving or clearing the camera must not reorder notebooks by last edit.
+    const viewportOnly = data.viewport !== undefined && Object.keys(data).length === 1
     const updated = db.$client.transaction(() => {
-      const row = db.update(notebooks).set({ ...data, updatedAt: Date.now() })
+      const row = db.update(notebooks).set(viewportOnly ? data : { ...data, updatedAt: Date.now() })
         .where(and(eq(notebooks.id, id), isNull(notebooks.deletedAt))).returning(metadata).get()
       if (row && data.title !== undefined) refreshNotebookIndex(db, row.id, row.title)
       return row

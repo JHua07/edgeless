@@ -29,6 +29,7 @@ it('发送经过校验和编码的搜索查询，支持终止请求', async () =
       notebook: {
         id: 'note', title: '笔记', folderId: null, tags: [], updatedAt: 10,
         deletedAt: null, thumbAssetId: null, pinned: false, restoreGeneration: 0,
+        canvasBackground: 'plain', viewport: null,
       },
       snippet: '边缘 & 笔记', matchedIn: 'content',
     }],

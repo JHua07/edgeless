@@ -6,6 +6,7 @@ const folder: Folder = { id: 'folder-id', name: '研究', sortOrder: 2, createdA
 const notebook: Notebook = {
   id: 'note-id', title: '笔记', folderId: folder.id, tags: ['日记 & 工作'],
   pinned: false, thumbAssetId: null, restoreGeneration: 0, updatedAt: 1000, deletedAt: null,
+  canvasBackground: 'plain', viewport: null,
 }
 const asset: Asset = {
   id: 'asset-id', sha256: 'a'.repeat(64), originalName: 'demo.png',
@@ -73,6 +74,59 @@ it('筛选、读取、新建、更新、回收、恢复和彻底删除笔记本'
   expect(fetch).toHaveBeenNthCalledWith(5, '/api/notebooks/note-id', expect.objectContaining({ method: 'DELETE' }))
   expect(fetch).toHaveBeenNthCalledWith(6, '/api/notebooks/note-id/restore', expect.objectContaining({ method: 'POST' }))
   expect(fetch).toHaveBeenNthCalledWith(7, '/api/notebooks/note-id?permanent=1', expect.objectContaining({ method: 'DELETE' }))
+})
+
+it('离开时立即提交排队的焦点，重新打开时使用正在提交的焦点', async () => {
+  const initial = { x: 20, y: 30, z: 1, pageId: 'page:one' }
+  const latest = { ...initial, x: 90 }
+  let finishFirst!: (response: Response) => void
+  let finishFlush!: (response: Response) => void
+  const first = new Promise<Response>(resolve => { finishFirst = resolve })
+  const flush = new Promise<Response>(resolve => { finishFlush = resolve })
+  const fetch = vi.fn()
+    .mockReturnValueOnce(first)
+    .mockReturnValueOnce(flush)
+    .mockResolvedValueOnce(Response.json(notebook))
+    .mockResolvedValueOnce(Response.json({ ...notebook, restoreGeneration: 1 }))
+  vi.stubGlobal('fetch', fetch)
+
+  const saving = api.updateNotebookViewport(notebook.id, initial, 0, false)
+  const queued = api.updateNotebookViewport(notebook.id, latest, 0, false)
+  expect(fetch).toHaveBeenCalledTimes(1)
+  const flushing = api.updateNotebookViewport(notebook.id, latest, 0, true)
+  expect(api.updateNotebookViewport(notebook.id, latest, 0, true)).toBe(flushing)
+  expect(fetch).toHaveBeenNthCalledWith(2, '/api/notebooks/note-id', expect.objectContaining({
+    method: 'PATCH', credentials: 'same-origin', keepalive: true,
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ viewport: latest }),
+  }))
+  await expect(api.notebook(notebook.id)).resolves.toMatchObject({ viewport: latest })
+  await expect(api.notebook(notebook.id)).resolves.toMatchObject({ restoreGeneration: 1, viewport: null })
+
+  finishFirst(new Response(null, { status: 204 }))
+  finishFlush(new Response(null, { status: 204 }))
+  await expect(saving).resolves.toBe(true)
+  await expect(queued).resolves.toBe(false)
+  await expect(flushing).resolves.toBe(true)
+  expect(fetch).toHaveBeenCalledTimes(4)
+})
+
+it('静默处理后台焦点写入失败，普通笔记本更新仍报告未授权', async () => {
+  vi.stubGlobal('fetch', vi.fn()
+    .mockRejectedValueOnce(new TypeError('Network error'))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockResolvedValueOnce(new Response(null, { status: 401 })))
+  const listener = vi.fn()
+  const unsubscribe = onUnauthorized(listener)
+  try {
+    const viewport = { x: 20, y: 30, z: 1 }
+    await expect(api.updateNotebookViewport(notebook.id, viewport, 0, false)).resolves.toBe(false)
+    await expect(api.updateNotebookViewport(notebook.id, viewport, 0, true)).resolves.toBe(false)
+    expect(listener).not.toHaveBeenCalled()
+    await expect(api.updateNotebook(notebook.id, { canvasBackground: 'dots' })).rejects.toMatchObject({ status: 401 })
+    expect(listener).toHaveBeenCalledTimes(1)
+  } finally {
+    unsubscribe()
+  }
 })
 
 it('哈希未命中返回空结果，未授权仍通知会话监听器', async () => {

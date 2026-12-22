@@ -47,10 +47,18 @@ const tags = z.array(tag).max(20)
 export const folderSchema = z.object({
   id, name: folderName, sortOrder: z.number().int(), createdAt: timestamp,
 })
+export const canvasBackgroundSchema = z.enum(['plain', 'dots', 'grid', 'lines'])
+export const notebookViewportSchema = z.strictObject({
+  x: z.number().finite(),
+  y: z.number().finite(),
+  z: z.number().finite().positive().min(0.02).max(32),
+  pageId: z.string().min(1).max(200).optional(),
+})
 // Notebook metadata travels over REST. Binary document state belongs to canvas sync.
 export const notebookSchema = z.object({
   id, folderId: id.nullable(), title: notebookTitle, tags,
   pinned: z.boolean(), thumbAssetId: id.nullable(),
+  canvasBackground: canvasBackgroundSchema, viewport: notebookViewportSchema.nullable(),
   restoreGeneration: z.number().int().nonnegative(),
   updatedAt: timestamp, deletedAt: timestamp.nullable(),
 })
@@ -82,6 +90,8 @@ export type Visibility = z.infer<typeof visibilitySchema>
 export type DropKind = z.infer<typeof dropKindSchema>
 export type DropStatus = z.infer<typeof dropStatusSchema>
 export type Folder = z.infer<typeof folderSchema>
+export type CanvasBackground = z.infer<typeof canvasBackgroundSchema>
+export type NotebookViewport = z.infer<typeof notebookViewportSchema>
 export type Notebook = z.infer<typeof notebookSchema>
 export type NotebookSnapshot = z.infer<typeof notebookSnapshotSchema>
 export type Asset = z.infer<typeof assetSchema>
@@ -100,10 +110,12 @@ export const createNotebookRequestSchema = z.strictObject({
   title: notebookTitle.optional(),
   folderId: id.nullable().optional(),
   tags: tags.optional(),
+  canvasBackground: canvasBackgroundSchema.optional(),
 })
 export const updateNotebookRequestSchema = createNotebookRequestSchema.extend({
   pinned: z.boolean().optional(),
   thumbAssetId: id.nullable().optional(),
+  viewport: notebookViewportSchema.nullable().optional(),
 })
 export const notebookListQuerySchema = z.object({
   view: z.enum(['all', 'pinned', 'trash']).optional(),

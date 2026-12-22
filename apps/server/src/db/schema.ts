@@ -1,5 +1,5 @@
 import { blob, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
-import type { AssetRef, DropKind, DropStatus, Visibility } from '@edgeless/shared'
+import type { AssetRef, CanvasBackground, DropKind, DropStatus, NotebookViewport, Visibility } from '@edgeless/shared'
 
 export const folders = sqliteTable('folders', {
   id: text('id').primaryKey(),
@@ -30,6 +30,8 @@ export const notebooks = sqliteTable('notebooks', {
   folderId: text('folder_id').references(() => folders.id, { onDelete: 'set null' }),
   title: text('title').notNull(),
   tags: text('tags_json', { mode: 'json' }).$type<string[]>().notNull().default([]),
+  canvasBackground: text('canvas_background').$type<CanvasBackground>().notNull().default('plain'),
+  viewport: text('viewport_json', { mode: 'json' }).$type<NotebookViewport | null>(),
   pinned: integer('pinned', { mode: 'boolean' }).notNull().default(false),
   docState: blob('doc_state', { mode: 'buffer' }),
   restoreGeneration: integer('restore_generation').notNull().default(0),

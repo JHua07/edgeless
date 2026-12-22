@@ -1,15 +1,21 @@
-import type { DropWithAsset, Folder, Notebook } from '@edgeless/shared'
-import { useIsMutating, useMutation, useQuery } from '@tanstack/react-query'
-import { ArrowLeft, Archive } from 'lucide-react'
+import type { CanvasBackground, DropWithAsset, Folder, Notebook } from '@edgeless/shared'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { AlignJustify, ArrowLeft, Archive, Grid2X2, Grip, Square } from 'lucide-react'
 import { Component, lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api, HttpError } from '../../api'
 import type { InsertCanvasDrop } from '../drops/drop-actions'
 import { NotebookActions } from './notebook-actions'
-import { notebookKey, useNotebookCache } from './queries'
+import { notebookKey, notebookListsKey, useNotebookCache } from './queries'
 import { SnapshotHistory, snapshotRestoreKey } from './snapshot-history'
 
 const NotebookCanvas = lazy(() => import('../canvas/notebook-canvas'))
+const backgrounds = {
+  plain: { label: '纯白', icon: Square },
+  dots: { label: '点阵', icon: Grip },
+  grid: { label: '网格', icon: Grid2X2 },
+  lines: { label: '横线', icon: AlignJustify },
+} satisfies Record<CanvasBackground, { label: string, icon: typeof Square }>
 
 export function NotebookEditor({
   id, folders, onBack, onRemove, confirmRemove, onUnsyncedRiskChange, onInsertChange, onEditingCheckChange, onDropSent, leading, trailing,
@@ -26,6 +32,7 @@ export function NotebookEditor({
   leading?: ReactNode
   trailing?: ReactNode
 }) {
+  const client = useQueryClient()
   const metadata = useQuery({
     queryKey: notebookKey(id),
     queryFn: ({ signal }) => api.notebook(id, signal),
@@ -42,6 +49,20 @@ export function NotebookEditor({
   const notebook = metadata.isFetchedAfterMount && !missing ? metadata.data : undefined
   const trashed = notebook && notebook.deletedAt !== null
   const generation = notebook?.restoreGeneration
+  const saveBackground = useMutation({
+    mutationFn: (canvasBackground: CanvasBackground) => api.updateNotebook(id, { canvasBackground }),
+    onSuccess: async updated => {
+      const queryKey = notebookKey(id)
+      await client.cancelQueries({ queryKey, exact: true }, { revert: false })
+      client.setQueryData<Notebook>(queryKey, current => current && {
+        ...current, canvasBackground: updated.canvasBackground, updatedAt: Math.max(current.updatedAt, updated.updatedAt),
+      })
+      void client.invalidateQueries({ queryKey: notebookListsKey })
+    },
+  })
+  const background = saveBackground.isPending ? saveBackground.variables : notebook?.canvasBackground ?? 'plain'
+  const BackgroundIcon = backgrounds[background].icon
+  const { isError: backgroundError, reset: resetBackground } = saveBackground
 
   useEffect(() => {
     if (generation === undefined) return
@@ -56,6 +77,12 @@ export function NotebookEditor({
     return () => window.clearTimeout(timer)
   }, [restoreNotice])
 
+  useEffect(() => {
+    if (!backgroundError) return
+    const timer = window.setTimeout(resetBackground, 4_000)
+    return () => window.clearTimeout(timer)
+  }, [backgroundError, resetBackground])
+
   return (
     <>
       <header className="topbar editor-topbar">
@@ -65,6 +92,14 @@ export function NotebookEditor({
         {notebook && !trashed && <div className="editor-tools">
           <div ref={setStatusTarget} />
           <div ref={setTransferTarget} />
+          <label className="canvas-background-picker">
+            <BackgroundIcon size={15} aria-hidden="true" />背景
+            <select value={background} disabled={saveBackground.isPending} onChange={event => {
+              saveBackground.mutate(event.currentTarget.value as CanvasBackground)
+            }}>
+              {Object.entries(backgrounds).map(([mode, { label }]) => <option key={mode} value={mode}>{label}</option>)}
+            </select>
+          </label>
           <SnapshotHistory key={id} notebookId={id} synced={synced} />
           <NotebookActions notebook={notebook} folders={folders} editor onRemove={onRemove} confirmRemove={confirmRemove} />
         </div>}
@@ -93,13 +128,14 @@ export function NotebookEditor({
         <CanvasBoundary key={id}>
           <Suspense fallback={<div className="canvas-message" role="status">正在加载画布工具…</div>}>
             <NotebookCanvas notebookId={id} title={notebook.title} statusTarget={statusTarget} transferTarget={transferTarget} commandTarget={commandTarget}
-              restoreGeneration={notebook.restoreGeneration} onSyncedChange={setSynced}
+              restoreGeneration={notebook.restoreGeneration} initialViewport={notebook.viewport} canvasBackground={background} onSyncedChange={setSynced}
               onUnsyncedRiskChange={onUnsyncedRiskChange} onInsertChange={onInsertChange}
               onEditingCheckChange={onEditingCheckChange} onDropSent={onDropSent} />
           </Suspense>
         </CanvasBoundary>
       )}
       {restoreNotice && <div className="toast" role="status">其他设备已回滚历史版本，画布已刷新</div>}
+      {backgroundError && <div className="toast" role="alert">背景保存失败，请重试。</div>}
     </>
   )
 }

@@ -136,6 +136,15 @@ const migrations = [
       }
     },
   },
+  {
+    version: 6,
+    name: '0006_canvas_background_and_viewport',
+    sql: `
+      ALTER TABLE notebooks ADD COLUMN canvas_background TEXT NOT NULL DEFAULT 'plain'
+        CHECK (canvas_background IN ('plain', 'dots', 'grid', 'lines'));
+      ALTER TABLE notebooks ADD COLUMN viewport_json TEXT;
+    `,
+  },
 ]
 
 export function migrate(sqlite: Database.Database) {

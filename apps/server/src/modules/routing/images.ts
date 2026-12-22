@@ -15,21 +15,37 @@ const refererPolicy = z.union([
   z.object({ domains: hosts, allowEmpty: z.boolean().default(true) }),
 ])
 
-function allowsReferer(app: FastifyInstance, referer?: string) {
+function httpHostname(value: string) {
+  const url = URL.parse(value)
+  if (!url || url.username || url.password || !['http:', 'https:'].includes(url.protocol)) return
+  return normalizeHostname(url.hostname)
+}
+
+function allowedHostname(entry: string) {
+  const value = entry.trim()
+  if (/^https?:\/\//i.test(value)) return httpHostname(value)
+  if (/[\\/?#@\s]/.test(value)) return
+  return httpHostname('https://' + value)
+}
+
+function allowsReferer(app: FastifyInstance, reply: FastifyReply, referer?: string) {
   const row = app.db.query.settings.findFirst({
     where: eq(settings.key, 'referer_whitelist'),
   }).sync()
   if (!row) return true
+  let policy
   try {
-    const { domains, allowEmpty } = refererPolicy.parse(JSON.parse(row.valueJson))
-    if (!referer) return allowEmpty
-    if (!domains.length) return true
-    const url = new URL(referer)
-    return ['http:', 'https:'].includes(url.protocol) &&
-      domains.some(domain => normalizeHostname(domain) === normalizeHostname(url.hostname))
+    policy = refererPolicy.parse(JSON.parse(row.valueJson))
   } catch {
-    return false
+    // Malformed policy must fail closed.
   }
+  if (policy?.domains.length === 0 && policy.allowEmpty) return true
+  reply.header('Vary', 'Referer').header('Cache-Control', 'private, no-cache')
+  if (!policy) return false
+  if (!referer) return policy.allowEmpty
+  if (!policy.domains.length) return true
+  const host = httpHostname(referer)
+  return !!host && policy.domains.some(entry => allowedHostname(entry) === host)
 }
 
 export function registerImages(app: FastifyInstance) {
@@ -40,7 +56,7 @@ export function registerImages(app: FastifyInstance) {
       where: and(eq(assets.publicSlug, slug), eq(assets.visibility, 'public')),
     }).sync()
     if (!asset) return notFound(reply)
-    if (!allowsReferer(app, request.headers.referer)) {
+    if (!allowsReferer(app, reply, request.headers.referer)) {
       return fail(reply, 403, 'FORBIDDEN', 'Referer denied')
     }
 
@@ -51,6 +67,15 @@ export function registerImages(app: FastifyInstance) {
     const file = await app.storage.head(key)
     if (!file) return notFound(reply)
 
+    const resolved = key === asset.storageKey ? 'raw' : key === asset.previewKey ? 'preview' : 'thumb'
+    const etag = '"' + asset.sha256 + ':' + resolved + '"'
+    reply.header('ETag', etag)
+    if (!reply.hasHeader('Cache-Control')) {
+      reply.header('Cache-Control', 'public, max-age=300, must-revalidate')
+    }
+    const tags = request.headers['if-none-match']?.split(',').map(tag => tag.trim().replace(/^W\//, ''))
+    if (tags?.includes('*') || tags?.includes(etag)) return reply.code(304).send()
+
     // Derived previews and thumbnails are WebP. Never trust the URL suffix for MIME.
     const mime = key === asset.storageKey ? asset.mime : 'image/webp'
     const originalType = asset.mime.split(';')[0]!.trim().toLowerCase()
@@ -60,7 +85,6 @@ export function registerImages(app: FastifyInstance) {
     reply.type(mime)
       .header('Content-Length', file.size)
       .header('X-Content-Type-Options', 'nosniff')
-      .header('Cache-Control', 'public, max-age=31536000, immutable')
       .header('Content-Security-Policy', "default-src 'none'; sandbox")
     if (request.method === 'HEAD') return reply.send()
     return reply.send(await app.storage.getStream(key))

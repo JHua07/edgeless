@@ -10,18 +10,27 @@ permissions:
   contents: read
 
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+
   release:
+    needs: verify
     runs-on: ubuntu-latest
     env:
       IMAGE: ${{ secrets.ACR_REGISTRY }}/${{ secrets.ACR_NAMESPACE }}/edgeless
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ${{ secrets.ACR_REGISTRY }}
-          username: ${{ secrets.ACR_USERNAME }}
-          password: ${{ secrets.ACR_PASSWORD }}
       - uses: docker/metadata-action@v5
         id: meta
         with:
@@ -35,10 +44,70 @@ jobs:
         with:
           context: .
           platforms: linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          load: true
+          tags: edgeless:smoke
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             VITE_TLDRAW_LICENSE_KEY=${{ secrets.VITE_TLDRAW_LICENSE_KEY }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Smoke test candidate image
+        shell: bash
+        run: |
+          temp_dir=$(mktemp -d)
+          container=edgeless-smoke
+          cleanup() {
+            status=$?
+            if (( status != 0 )); then docker logs "$container" || true; fi
+            docker rm -f "$container" >/dev/null 2>&1 || true
+            sudo rm -rf -- "$temp_dir"
+          }
+          trap cleanup EXIT
+          mkdir "$temp_dir/data"
+          sudo chown 1000:1000 "$temp_dir/data"
+
+          password=$(openssl rand -hex 24)
+          ADMIN_PASSWORD_HASH=$(docker run --rm -e SMOKE_PASSWORD="$password" --entrypoint node edgeless:smoke \
+            --input-type=module -e 'import { argon2id, hash } from "argon2"; console.log(await hash(process.env.SMOKE_PASSWORD, { type: argon2id }))')
+          APP_SECRET=$(openssl rand -hex 32)
+          export ADMIN_PASSWORD_HASH APP_SECRET
+          docker run --detach --name "$container" \
+            -p 127.0.0.1:3100:3100 -v "$temp_dir/data:/data" \
+            -e APP_DOMAIN=note.example.com -e IMG_DOMAIN=img.example.com \
+            -e ADMIN_PASSWORD_HASH -e APP_SECRET edgeless:smoke
+
+          base=http://127.0.0.1:3100
+          status=$(curl -sS --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 \
+            -o "$temp_dir/health.json" -w '%{http_code}' "$base/healthz")
+          test "$status" = 200
+          jq -e '.ok == true' "$temp_dir/health.json"
+
+          status=$(curl -sS --max-time 5 -D "$temp_dir/web.headers" -o "$temp_dir/web.html" -w '%{http_code}' \
+            -H 'Host: note.example.com' "$base/")
+          test "$status" = 200
+          grep -qi '^Content-Type: text/html' "$temp_dir/web.headers"
+          grep -qi '<!doctype html>' "$temp_dir/web.html"
+
+          status=$(curl -sS --max-time 5 -D "$temp_dir/login.headers" -o /dev/null -w '%{http_code}' \
+            -H 'Host: note.example.com' -H 'Origin: https://note.example.com' -H 'X-Forwarded-Proto: https' \
+            -H 'Content-Type: application/json' --data "$(jq -cn --arg password "$password" '{password: $password}')" \
+            "$base/api/auth/login")
+          test "$status" = 200
+          grep -qi '^Set-Cookie:' "$temp_dir/login.headers"
+
+          status=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' -H 'Host: img.example.com' "$base/api/auth/me")
+          test "$status" = 404
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.ACR_REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+      - name: Push verified image to ACR
+        shell: bash
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          while IFS= read -r tag; do
+            docker tag edgeless:smoke "$tag"
+            docker push "$tag"
+          done <<< "$TAGS"

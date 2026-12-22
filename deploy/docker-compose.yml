@@ -3,7 +3,13 @@ services:
     image: "${EDGELESS_IMAGE:-registry.cn-hangzhou.aliyuncs.com/<your-namespace>/edgeless:latest}"
     restart: unless-stopped
     ports: ["127.0.0.1:${HOST_PORT:-3100}:3100"]
-    env_file: [".env"]
+    environment:
+      APP_DOMAIN: "${APP_DOMAIN:?}"
+      IMG_DOMAIN: "${IMG_DOMAIN:?}"
+      ADMIN_PASSWORD_HASH: "${ADMIN_PASSWORD_HASH:?}"
+      APP_SECRET: "${APP_SECRET:?}"
+      MAX_FILE_SIZE_BYTES: "${MAX_FILE_SIZE_BYTES:-20971520}"
+      TRUST_PROXY: "${TRUST_PROXY:-loopback,linklocal,uniquelocal}"
     volumes: ["./data:/data"]
     logging:
       driver: json-file

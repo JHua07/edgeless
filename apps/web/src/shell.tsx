@@ -1,11 +1,13 @@
 import type { SessionInfo } from '@edgeless/shared'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   Archive, BookOpen, Folder, Images, Inbox, Layers2, PanelLeft, Pin, Plus, Settings2,
 } from 'lucide-react'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { create } from 'zustand'
-import { Settings } from './settings'
+import { api } from './api'
+import { Settings, tokensKey } from './settings'
+import { TokenDialog } from './token-dialog'
 
 const notebookSections = {
   all: { label: '全部笔记本', icon: BookOpen, empty: '笔记本功能将在下一阶段开放。' },
@@ -67,12 +69,16 @@ function DropPlaceholder() {
 }
 
 export function Shell({ session, onSignOut }: { session: SessionInfo; onSignOut: () => void }) {
-  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }))
+  const client = useQueryClient()
   const mobile = useSyncExternalStore(subscribeMobile, isMobile)
   const { sidebarOpen, drawerOpen, toggleSidebar, toggleDrawer } = useLayout()
   const [selected, setSelected] = useState<View | null>(null)
   const [section, setSection] = useState<NotebookSection>('all')
   const [notice, setNotice] = useState(0)
+  const [createdToken, setCreatedToken] = useState<string | null>(null)
+  const [creatingToken, setCreatingToken] = useState(false)
+  const nameInput = useRef<HTMLInputElement>(null)
+  const mainPane = useRef<HTMLElement>(null)
   const view = selected === 'drop' && !mobile ? 'notebooks' : selected ?? (mobile ? 'drop' : 'notebooks')
   const notebook = notebookSections[section]
   const title = { notebooks: notebook.label, gallery: '图库', settings: '设置', drop: '中转站' }[view]
@@ -86,6 +92,17 @@ export function Shell({ session, onSignOut }: { session: SessionInfo; onSignOut:
   function selectNotebook(next: NotebookSection) {
     setSection(next)
     setSelected('notebooks')
+  }
+
+  async function createToken(name: string) {
+    setCreatingToken(true)
+    try {
+      const { token } = await api.createToken({ name })
+      setCreatedToken(token)
+      void client.invalidateQueries({ queryKey: tokensKey })
+    } finally {
+      setCreatingToken(false)
+    }
   }
 
   return (
@@ -135,14 +152,13 @@ export function Shell({ session, onSignOut }: { session: SessionInfo; onSignOut:
           )}
         </header>
         <div className="workspace-body">
-          <main className={view === 'settings' ? 'main-pane settings-pane' : 'main-pane placeholder-pane'}>
+          <main ref={mainPane} tabIndex={-1} className={view === 'settings' ? 'main-pane settings-pane' : 'main-pane placeholder-pane'}>
             {view === 'notebooks' && <EmptyState icon={notebook.icon} title={section === 'all' ? '画布即将开放' : notebook.label}>{notebook.empty}</EmptyState>}
             {view === 'gallery' && <EmptyState icon={Images} title="图库即将开放">这里将用于查看和管理图床中的图片。</EmptyState>}
             {view === 'drop' && <DropPlaceholder />}
             {view === 'settings' && (
-              <QueryClientProvider client={client}>
-                <Settings session={session} onSignOut={onSignOut} />
-              </QueryClientProvider>
+              <Settings session={session} onSignOut={onSignOut} onCreateToken={createToken}
+                creatingToken={creatingToken} nameInput={nameInput} />
             )}
           </main>
           {!mobile && drawerOpen && (
@@ -162,6 +178,10 @@ export function Shell({ session, onSignOut }: { session: SessionInfo; onSignOut:
         )}
       </div>
       {notice > 0 && <div className="toast" role="status">新建笔记本功能将在画布开放后可用。</div>}
+      {createdToken !== null && (
+        <TokenDialog token={createdToken} onClose={() => setCreatedToken(null)}
+          restoreFocus={() => (nameInput.current ?? mainPane.current)?.focus()} />
+      )}
     </div>
   )
 }

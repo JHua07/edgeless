@@ -24,8 +24,18 @@ export function loginErrorMessage(error: unknown) {
   return '登录失败，请稍后重试'
 }
 
+const unauthorizedListeners = new Set<() => void>()
+
+export function onUnauthorized(listener: () => void) {
+  unauthorizedListeners.add(listener)
+  return () => { unauthorizedListeners.delete(listener) }
+}
+
 async function request(path: string, init?: RequestInit) {
   const response = await fetch(path, { ...init, credentials: 'same-origin', cache: 'no-store' })
+  if (response.status === 401 && path !== '/api/auth/login' && !init?.signal?.aborted) {
+    unauthorizedListeners.forEach(listener => listener())
+  }
   if (!response.ok) throw new HttpError(response.status)
   return response
 }

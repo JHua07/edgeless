@@ -1,14 +1,13 @@
 import type { SessionInfo } from '@edgeless/shared'
-import * as Dialog from '@radix-ui/react-dialog'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Copy, KeyRound, LogOut, Monitor, Plus, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import { KeyRound, LogOut, Monitor, Plus } from 'lucide-react'
+import { useState } from 'react'
+import type { FormEvent, Ref } from 'react'
 import { api, isUnauthorized } from './api'
 import { describeDevice } from './device'
 
 const sessionsKey = ['sessions'] as const
-const tokensKey = ['tokens'] as const
+export const tokensKey = ['tokens'] as const
 const formatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 
 function Time({ value }: { value: number }) {
@@ -16,63 +15,19 @@ function Time({ value }: { value: number }) {
   return <time dateTime={date.toISOString()}>{formatter.format(date)}</time>
 }
 
-function TokenDialog({ token, onClose, restoreFocus }: {
-  token: string | null
-  onClose: () => void
-  restoreFocus: () => void
+export function Settings({ session, onSignOut, onCreateToken, creatingToken, nameInput }: {
+  session: SessionInfo
+  onSignOut: () => void
+  onCreateToken: (name: string) => Promise<void>
+  creatingToken: boolean
+  nameInput: Ref<HTMLInputElement>
 }) {
-  const [copyMessage, setCopyMessage] = useState('')
-  const tokenInput = useRef<HTMLInputElement>(null)
-
-  async function copy() {
-    if (!token) return
-    try {
-      await navigator.clipboard.writeText(token)
-      setCopyMessage('已复制')
-    } catch {
-      tokenInput.current?.focus()
-      tokenInput.current?.select()
-      setCopyMessage('无法自动复制，请手动复制已选中的令牌。')
-    }
-  }
-
-  return (
-    <Dialog.Root open={token !== null} onOpenChange={open => { if (!open) onClose() }}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content className="dialog" onPointerDownOutside={event => event.preventDefault()} onCloseAutoFocus={event => {
-          event.preventDefault()
-          restoreFocus()
-        }}>
-          <Dialog.Title>图床令牌已创建</Dialog.Title>
-          <Dialog.Description>请立即复制并妥善保管。关闭此窗口后，令牌将无法再次查看。</Dialog.Description>
-          <Dialog.Close asChild><button className="icon-button dialog-close" aria-label="关闭"><X size={19} aria-hidden="true" /></button></Dialog.Close>
-          <div className="token-form">
-            <input className="token-value" ref={tokenInput} aria-label="新令牌" readOnly value={token ?? ''} spellCheck={false} />
-            <button className="button primary" onClick={() => void copy()}><Copy size={16} aria-hidden="true" />复制</button>
-          </div>
-          <p className="copy-message" role="status">{copyMessage}</p>
-          <Dialog.Close asChild><button className="button">完成</button></Dialog.Close>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  )
-}
-
-export function Settings({ session, onSignOut }: { session: SessionInfo; onSignOut: () => void }) {
   const client = useQueryClient()
   const sessions = useQuery({ queryKey: sessionsKey, queryFn: ({ signal }) => api.sessions(signal) })
   const tokens = useQuery({ queryKey: tokensKey, queryFn: ({ signal }) => api.tokens(signal) })
   const [name, setName] = useState('')
-  const [secret, setSecret] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<{ area: 'sessions' | 'tokens'; message: string } | null>(null)
-  const nameInput = useRef<HTMLInputElement>(null)
-
-  useEffect(() => {
-    if (isUnauthorized(sessions.error) || isUnauthorized(tokens.error)) onSignOut()
-  }, [sessions.error, tokens.error, onSignOut])
-
   async function run(
     area: 'sessions' | 'tokens',
     action: string,
@@ -85,8 +40,7 @@ export function Settings({ session, onSignOut }: { session: SessionInfo; onSignO
     try {
       await operation()
     } catch (cause) {
-      if (isUnauthorized(cause)) onSignOut()
-      else setError({ area, message })
+      if (!isUnauthorized(cause)) setError({ area, message })
     } finally {
       setBusy(null)
     }
@@ -94,16 +48,15 @@ export function Settings({ session, onSignOut }: { session: SessionInfo; onSignO
 
   function submitToken(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (creatingToken) return
     const trimmedName = name.trim()
     if (!trimmedName) {
       setError({ area: 'tokens', message: '请输入令牌名称。' })
       return
     }
     void run('tokens', 'create', '创建令牌失败，请重试。', async () => {
-      const { token } = await api.createToken({ name: trimmedName })
-      setSecret(token)
+      await onCreateToken(trimmedName)
       setName('')
-      void client.invalidateQueries({ queryKey: tokensKey })
     })
   }
 
@@ -174,8 +127,8 @@ export function Settings({ session, onSignOut }: { session: SessionInfo; onSignO
             <input ref={nameInput} value={name} onChange={event => setName(event.target.value)}
               autoComplete="off" required maxLength={100} placeholder="例如：图片上传脚本" />
           </label>
-          <button type="submit" className="button primary" disabled={busy !== null}>
-            <Plus size={16} aria-hidden="true" />{busy === 'create' ? '正在创建…' : '创建令牌'}
+          <button type="submit" className="button primary" disabled={busy !== null || creatingToken}>
+            <Plus size={16} aria-hidden="true" />{creatingToken ? '正在创建…' : '创建令牌'}
           </button>
         </form>
         {error?.area === 'tokens' && <p className="error" role="alert">{error.message}</p>}
@@ -208,7 +161,6 @@ export function Settings({ session, onSignOut }: { session: SessionInfo; onSignO
           </ul>
         )}
       </section>
-      {secret !== null && <TokenDialog token={secret} onClose={() => setSecret(null)} restoreFocus={() => nameInput.current?.focus()} />}
     </div>
   )
 }

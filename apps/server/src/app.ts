@@ -4,7 +4,7 @@ import cookie from '@fastify/cookie'
 import rateLimit from '@fastify/rate-limit'
 import { ZodError } from 'zod'
 import type { HealthzResponse } from '@edgeless/shared'
-import { loadEnv, type Env } from './config/env.js'
+import { loadEnv, type Env, type EnvInput } from './config/env.js'
 import { openDatabase, type Db } from './db/index.js'
 import { LocalDiskStorage, type StorageProvider } from './storage/index.js'
 import { registerAuth } from './modules/auth/index.js'
@@ -24,7 +24,7 @@ declare module 'fastify' {
 }
 
 export interface AppOptions {
-  env?: Partial<Env>
+  env?: Partial<EnvInput>
   adminPasswordHash?: string
   renewalIntervalMs?: number
   storage?: StorageProvider
@@ -36,10 +36,21 @@ export async function buildApp(options: AppOptions = {}) {
     input.ADMIN_PASSWORD_HASH = options.adminPasswordHash
   }
   const env = loadEnv(input)
-  const app = Fastify({ trustProxy: true })
+  const app = Fastify({ trustProxy: env.TRUST_PROXY })
   const db = openDatabase(env.DATA_DIR)
   app.addHook('onClose', async () => db.$client.close())
   try {
+    const prune = db.$client.prepare('DELETE FROM sessions WHERE expires_at <= ?')
+    prune.run(Date.now())
+    const cleanup = setInterval(() => {
+      try {
+        prune.run(Date.now())
+      } catch (error) {
+        app.log.error(error, 'Failed to prune expired sessions')
+      }
+    }, 60 * 60 * 1000).unref()
+    app.addHook('onClose', async () => clearInterval(cleanup))
+
     app.decorate('env', env)
     app.decorate('db', db)
     app.decorate('storage', options.storage ?? new LocalDiskStorage(env.DATA_DIR))

@@ -6,7 +6,9 @@ import type { ApiTokenInfo, SessionInfo } from '@edgeless/shared'
 import { sessions, apiTokens } from '../../db/schema.js'
 import { fail, notFound } from '../../errors.js'
 import { verifyPassword } from './password.js'
-import { digest, generateToken, lifetimeSeconds, requireSession, sessionCookie } from './guards.js'
+import {
+  apiTokenDigest, generateToken, lifetimeSeconds, requireOrigin, requireSession, sessionCookie, sessionDigest,
+} from './guards.js'
 
 export { requireApiToken, requireSession } from './guards.js'
 
@@ -19,6 +21,7 @@ export function registerAuth(app: FastifyInstance) {
   app.decorateRequest('apiToken', null)
 
   app.post('/api/auth/login', {
+    onRequest: requireOrigin,
     config: { rateLimit: { max: 10, timeWindow: 15 * 60 * 1000 } },
   }, async (request, reply) => {
     const { password, deviceLabel } = loginRequestSchema.parse(request.body)
@@ -32,7 +35,7 @@ export function registerAuth(app: FastifyInstance) {
       userAgent: request.headers['user-agent'] ?? '', ip: request.ip,
       createdAt: now, lastSeenAt: now, expiresAt: now + lifetimeSeconds * 1000,
     }
-    db.insert(sessions).values({ ...session, tokenHash: digest(token) }).run()
+    db.insert(sessions).values({ ...session, tokenHash: sessionDigest(app.env.APP_SECRET, token) }).run()
     sessionCookie(request, reply, token)
     return session
   })
@@ -67,7 +70,7 @@ export function registerAuth(app: FastifyInstance) {
       id: randomUUID(), name, scope: 'upload:public',
       lastUsedAt: null, createdAt: Date.now(), revokedAt: null,
     }
-    db.insert(apiTokens).values({ ...info, tokenHash: digest(token) }).run()
+    db.insert(apiTokens).values({ ...info, tokenHash: apiTokenDigest(token) }).run()
     return reply.header('Cache-Control', 'no-store').code(201).send({ ...info, token })
   })
   app.delete<IdRoute>('/api/tokens/:id', protectedRoute, async (request, reply) => {

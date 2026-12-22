@@ -3,9 +3,13 @@ WORKDIR /workspace
 
 RUN npm install --global pnpm@12.7.0
 
-COPY . .
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc ./
+COPY packages/shared/package.json packages/shared/
+COPY apps/server/package.json apps/server/
+COPY apps/web/package.json apps/web/
 RUN pnpm install --frozen-lockfile
 
+COPY . .
 RUN pnpm --filter @edgeless/shared build
 ARG VITE_TLDRAW_LICENSE_KEY=""
 RUN VITE_TLDRAW_LICENSE_KEY="$VITE_TLDRAW_LICENSE_KEY" pnpm --filter @edgeless/web build

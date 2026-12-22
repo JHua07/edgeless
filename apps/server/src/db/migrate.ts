@@ -1,8 +1,10 @@
 import type Database from 'better-sqlite3'
 
-export function migrate(sqlite: Database.Database) {
-  sqlite.transaction(() => {
-    sqlite.exec(`
+const migrations = [
+  {
+    version: 1,
+    name: '0001_initial',
+    sql: `
       CREATE TABLE IF NOT EXISTS folders (
         id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL,
         sort_order INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
@@ -49,6 +51,58 @@ export function migrate(sqlite: Database.Database) {
       );
       CREATE VIRTUAL TABLE IF NOT EXISTS notebooks_fts USING fts5(notebook_id UNINDEXED, title, extracted_text);
       CREATE VIRTUAL TABLE IF NOT EXISTS drops_fts USING fts5(seq UNINDEXED, text_content, file_name);
+    `,
+  },
+  {
+    version: 2,
+    name: '0002_indexes_and_checks',
+    // Rebuild the two legacy M0 tables so existing databases also enforce CHECKs.
+    sql: `
+      ALTER TABLE asset_refs RENAME TO old_asset_refs;
+      CREATE TABLE asset_refs (
+        asset_id TEXT NOT NULL REFERENCES assets(id),
+        ref_type TEXT NOT NULL CHECK (ref_type IN ('notebook', 'drop')), ref_id TEXT NOT NULL,
+        PRIMARY KEY (asset_id, ref_type, ref_id)
+      );
+      INSERT INTO asset_refs SELECT asset_id, ref_type, ref_id FROM old_asset_refs;
+      DROP TABLE old_asset_refs;
+
+      ALTER TABLE drops RENAME TO old_drops;
+      CREATE TABLE drops (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL UNIQUE,
+        kind TEXT NOT NULL CHECK (kind IN ('text', 'image', 'file')),
+        status TEXT NOT NULL CHECK (status IN ('uploading', 'ready', 'failed')), text_content TEXT,
+        asset_id TEXT REFERENCES assets(id), device_label TEXT, pinned INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL, deleted_at INTEGER
+      );
+      INSERT INTO drops SELECT seq, client_id, kind, status, text_content, asset_id,
+        device_label, pinned, created_at, deleted_at FROM old_drops;
+      -- Preserve the high-water mark even when the latest drop was deleted.
+      UPDATE sqlite_sequence SET seq = max(seq, (SELECT seq FROM sqlite_sequence WHERE name = 'old_drops'))
+        WHERE name = 'drops' AND EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'old_drops');
+      DROP TABLE old_drops;
+
+      CREATE INDEX idx_notebook_snapshots_notebook_created ON notebook_snapshots(notebook_id, created_at DESC);
+      CREATE INDEX idx_asset_refs_target ON asset_refs(ref_type, ref_id);
+      CREATE INDEX idx_sessions_expires_at ON sessions(expires_at);
+      CREATE INDEX idx_drops_created_at ON drops(created_at DESC);
+    `,
+  },
+]
+
+export function migrate(sqlite: Database.Database) {
+  sqlite.transaction(() => {
+    sqlite.exec(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL
+      )
     `)
-  })()
+    const applied = sqlite.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+    const record = sqlite.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)')
+    for (const { version, name, sql } of migrations) {
+      if (applied.get(version)) continue
+      sqlite.exec(sql)
+      record.run(version, name, Date.now())
+    }
+  }).immediate()
 }

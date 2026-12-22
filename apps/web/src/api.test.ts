@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, HttpError, loginErrorMessage } from './api'
+import { api, HttpError, loginErrorMessage, onUnauthorized } from './api'
 import { describeDevice } from './device'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -17,8 +17,30 @@ describe('认证接口', () => {
     [429, '尝试过于频繁，请稍后再试'],
   ])('根据 HTTP %i 显示登录错误', async (status, message) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status })))
-    await expect(api.login({ password: 'test-password' })).rejects.toBeInstanceOf(HttpError)
-    expect(loginErrorMessage(new HttpError(status))).toBe(message)
+    const listener = vi.fn()
+    const unsubscribe = onUnauthorized(listener)
+    try {
+      await expect(api.login({ password: 'test-password' })).rejects.toBeInstanceOf(HttpError)
+      expect(loginErrorMessage(new HttpError(status))).toBe(message)
+      expect(listener).not.toHaveBeenCalled()
+    } finally {
+      unsubscribe()
+    }
+  })
+
+  it('通知受保护接口的 401，同时保留原始错误并支持取消订阅', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 401 })))
+    const listener = vi.fn()
+    const unsubscribe = onUnauthorized(listener)
+    try {
+      await expect(api.tokens()).rejects.toMatchObject({ status: 401 })
+      await expect(api.me()).resolves.toBeNull()
+      expect(listener).toHaveBeenCalledTimes(2)
+    } finally {
+      unsubscribe()
+    }
+    await expect(api.logout()).rejects.toMatchObject({ status: 401 })
+    expect(listener).toHaveBeenCalledTimes(2)
   })
 
   it('按共享 schema 读取创建时返回的一次性令牌', async () => {

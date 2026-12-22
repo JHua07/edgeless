@@ -4,7 +4,7 @@ Edgeless 是一个可自托管的笔记与画布应用。项目使用 pnpm 工�
 
 ## 本地开发
 
-准备 Node.js 22 和 pnpm 12.7.0，在仓库根目录运行：
+准备 Node.js 22.12 或更高版本和 pnpm 12.7.0，在仓库根目录运行以下命令。
 
 ```sh
 npm install --global pnpm@12.7.0
@@ -16,10 +16,26 @@ pnpm install
 在 Bash 中运行以下命令，按提示输入密码。脚本通过标准输入读取密码并输出 Argon2id 哈希。
 
 ```bash
-read -r -s -p '管理员密码：' admin_password
+IFS= read -r -s -p '管理员密码：' admin_password
 printf '\n'
 printf '%s' "$admin_password" | pnpm --filter @edgeless/server hash-password
 unset admin_password
+```
+
+在 Windows PowerShell 中可以使用以下命令。密码以隐藏方式输入，并以 UTF-8 通过标准输入传给哈希脚本。
+
+```powershell
+$adminPassword = Read-Host '管理员密码' -AsSecureString
+$previousEncoding = $OutputEncoding
+try {
+    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    [System.Net.NetworkCredential]::new('', $adminPassword).Password |
+        pnpm --filter @edgeless/server hash-password
+} finally {
+    $OutputEncoding = $previousEncoding
+    $adminPassword.Dispose()
+    Remove-Variable adminPassword, previousEncoding
+}
 ```
 
 将输出的完整哈希粘贴到环境变量中，记录终端显示的前端访问地址。API 默认监听 3100 端口。
@@ -58,6 +74,8 @@ curl -fsS http://127.0.0.1:3100/healthz
 
 应用域名承载前端、API 和 WebSocket。图片域名只允许 `/i/*`，其他路径返回 404。反代上游使用宿主机回环地址，因此代理也需要能访问宿主机的回环网络。
 
+Compose 默认通过 `TRUST_PROXY` 信任回环、链路本地和私有网络地址。可在 `.env` 中以逗号分隔的地址或网段指定实际的可信反代。
+
 ## GitHub Actions 发布到阿里云 ACR
 
 在 ACR 创建 `edgeless` 镜像仓库。在 GitHub 仓库的 **Settings → Secrets and variables → Actions** 中添加以下仓库 Secrets。
@@ -70,4 +88,4 @@ curl -fsS http://127.0.0.1:3100/healthz
 | `ACR_PASSWORD` | ACR 登录凭据 |
 | `VITE_TLDRAW_LICENSE_KEY` | 可选，tldraw 前端许可证。Vite 会将其写入浏览器可下载的前端产物 |
 
-工作流在推送 `main`、推送 `v*` 标签或手动触发时发布 `linux/amd64` 镜像。每次发布都有提交标签，`main` 同时更新 `latest`，版本标签推送同时发布对应版本。部署时可通过 `EDGELESS_IMAGE` 指定版本。
+工作流在推送 `main`、推送 `v*` 标签或手动触发时发布 `linux/amd64` 镜像。类型检查和测试通过后，工作流构建候选镜像，并在推送前验证健康检查、前端首页、登录 Cookie 和图片域名隔离。每次发布都有提交标签，`main` 同时更新 `latest`，版本标签推送同时发布对应版本。部署时可通过 `EDGELESS_IMAGE` 指定版本。

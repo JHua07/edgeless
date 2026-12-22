@@ -21,6 +21,7 @@ export const assets = sqliteTable('assets', {
   thumbKey: text('thumb_key'),
   visibility: text('visibility').$type<Visibility>().notNull().default('private'),
   publicSlug: text('public_slug').unique(),
+  visibilityChangedAt: integer('visibility_changed_at'),
   createdAt: integer('created_at').notNull(),
 })
 
@@ -56,6 +57,9 @@ export const drops = sqliteTable('drops', {
   kind: text('kind').$type<DropKind>().notNull(),
   status: text('status').$type<DropStatus>().notNull(),
   textContent: text('text_content'),
+  fileName: text('file_name'),
+  fileSize: integer('file_size'),
+  declaredSha256: text('declared_sha256'),
   assetId: text('asset_id').references(() => assets.id),
   deviceLabel: text('device_label'),
   pinned: integer('pinned', { mode: 'boolean' }).notNull().default(false),

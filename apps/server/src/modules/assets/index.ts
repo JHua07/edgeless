@@ -1,68 +1,29 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { extname, win32 } from 'node:path'
 import multipart from '@fastify/multipart'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
-import { eq } from 'drizzle-orm'
+import { and, desc, eq, like, notLike } from 'drizzle-orm'
 import { z } from 'zod'
-import type { Asset, AssetUploadResponse } from '@edgeless/shared'
+import {
+  assetListQuerySchema, updateAssetRequestSchema, type PublicUploadResponse, type AssetListResponse,
+} from '@edgeless/shared'
 import { assets } from '../../db/schema.js'
 import { fail, notFound } from '../../errors.js'
-import { requireSession } from '../auth/guards.js'
+import { requireSession, requireApiToken } from '../auth/guards.js'
 import { serveAssetContent } from '../routing/images.js'
-import { processAsset } from './process.js'
+import type { registerDrops } from '../drops/index.js'
+import { admitUpload, ingestAssetBuffer, readFileField, withFreshSlug } from './ingest.js'
+import { removeAsset } from './remove.js'
 
 type IdRoute = { Params: { id: string } }
 type HashRoute = { Params: { sha256: string } }
 const hash = z.string().regex(/^[a-f0-9]{64}$/i).toLowerCase()
 const contentQuery = z.object({ variant: z.enum(['preview', 'thumb', 'raw']).default('preview') })
 
-// sharp.concurrency controls threads per image, not the number of live decoders.
-let processing = Promise.resolve()
-function enqueueDecode(bytes: Buffer) {
-  const job = processing.then(() => processAsset(bytes)).catch(() => null)
-  processing = job.then(() => {})
-  return job
-}
-
-async function storeUpload(app: FastifyInstance, bytes: Buffer, originalName: string, sha256: string) {
-  const id = randomUUID()
-  const result = await enqueueDecode(bytes)
-  if (!result) return null
-  const { mime, width, height, preview, thumb } = result
-  const asset: Asset = {
-    id, originalName, sha256, mime, width, height, size: bytes.length,
-    storageKey: 'orig_' + id, previewKey: preview ? 'prev_' + id : null,
-    thumbKey: thumb ? 'thumb_' + id : null, visibility: 'private', publicSlug: null, createdAt: Date.now(),
-  }
-  // Raw downloads retain the exact bytes (including EXIF) matching the client's SHA-256.
-  // Default raster responses, including /i/:slug, use the stripped WebP instead.
-  const keys: string[] = []
-  async function write(key: string, data: Buffer) {
-    await app.storage.put(key, data)
-    keys.push(key)
-  }
-  try {
-    await write(asset.storageKey, bytes)
-    if (preview && asset.previewKey) await write(asset.previewKey, preview)
-    if (thumb && asset.thumbKey) await write(asset.thumbKey, thumb)
-    const inserted = app.db.insert(assets).values(asset).onConflictDoNothing({ target: assets.sha256 }).run()
-    if (inserted.changes) {
-      keys.length = 0
-      return { ...asset, deduplicated: false }
-    }
-    const existing = app.db.select().from(assets).where(eq(assets.sha256, sha256)).get()
-    if (!existing) throw new Error('Concurrent asset disappeared')
-    return { ...existing, deduplicated: true }
-  } finally {
-    await Promise.allSettled(keys.map(key => app.storage.delete(key)))
-  }
-}
-
-export async function registerAssets(app: FastifyInstance) {
+export async function registerAssets(app: FastifyInstance, persist: () => void, drops: ReturnType<typeof registerDrops>) {
   await app.register(multipart, { limits: { fileSize: app.env.MAX_FILE_SIZE_BYTES, files: 1, fields: 0, parts: 1 } })
   const auth = { onRequest: requireSession }
   const byHash = (value: string) => app.db.select().from(assets).where(eq(assets.sha256, value)).get()
   const byId = (id: string) => app.db.select().from(assets).where(eq(assets.id, id)).get()
-  const pending = new Map<string, Promise<AssetUploadResponse | null>>()
 
   app.head<HashRoute>('/api/assets/hash/:sha256', auth, async (request, reply) => {
     const asset = byHash(hash.parse(request.params.sha256))
@@ -71,32 +32,72 @@ export async function registerAssets(app: FastifyInstance) {
   app.get<HashRoute>('/api/assets/hash/:sha256', { ...auth, exposeHeadRoute: false }, async (request, reply) =>
     byHash(hash.parse(request.params.sha256)) ?? notFound(reply))
 
-  app.post('/api/assets', auth, async (request, reply) => {
-    let bytes: Buffer | undefined
-    let filename = ''
-    for await (const part of request.parts()) {
-      if (part.type !== 'file') continue
-      const data = await part.toBuffer()
-      if (part.file.truncated) return fail(reply, 413, 'PAYLOAD_TOO_LARGE', 'File too large')
-      if (part.fieldname === 'file') {
-        bytes = data
-        filename = part.filename
-      }
-    }
-    if (!bytes) return fail(reply, 400, 'INVALID_REQUEST', 'Expected a file field')
-    const sha256 = createHash('sha256').update(bytes).digest('hex')
-    const existing = byHash(sha256)
-    if (existing) return { ...existing, deduplicated: true }
-
-    // Simultaneous uploads of the same bytes share the first decode and write.
-    const active = pending.get(sha256)
-    const operation = active ?? storeUpload(app, bytes, filename, sha256)
-      .finally(() => pending.delete(sha256))
-    if (!active) pending.set(sha256, operation)
-    const asset = await operation
+  app.post('/api/assets', { onRequest: [requireSession, admitUpload] }, async (request, reply) => {
+    const file = await readFileField(request)
+    if (!file) return fail(reply, 400, 'INVALID_REQUEST', 'Expected a file field')
+    const asset = await ingestAssetBuffer(app, file.bytes, file.filename, { defaultVisibility: 'private' })
     if (!asset) return fail(reply, 400, 'INVALID_IMAGE', 'Invalid image data')
-    const deduplicated = !!active || asset.deduplicated
-    return reply.code(deduplicated ? 200 : 201).send({ ...asset, deduplicated })
+    return reply.code(asset.deduplicated ? 200 : 201).send(asset)
+  })
+
+  app.post('/api/v1/upload', { onRequest: [requireApiToken, admitUpload] }, async (request, reply) => {
+    const file = await readFileField(request)
+    if (!file) return fail(reply, 400, 'INVALID_REQUEST', 'Expected a file field')
+    const originalName = win32.basename(file.filename).replace(/[\x00-\x1f\x7f]/g, ' ').trim() || 'file'
+    const asset = await ingestAssetBuffer(app, file.bytes, originalName, { defaultVisibility: 'public' })
+    if (!asset) return fail(reply, 400, 'INVALID_IMAGE', 'Invalid image data')
+    const { id, width, height, size, mime, deduplicated } = asset
+    const publicSlug = asset.publicSlug!
+    const origin = app.env.IMG_DOMAIN ? 'https://' + app.env.IMG_DOMAIN : request.protocol + '://' + request.host
+    const suffix = extname(originalName)
+    const ext = asset.previewKey ? '.webp' : /^\.[a-z0-9]+$/i.test(suffix) ? suffix : ''
+    const url = origin + '/i/' + publicSlug + ext
+    const alt = originalName.replace(/[\\[\]]/g, '\\$&')
+    return reply.code(deduplicated ? 200 : 201).send({
+      id, originalName, width, height, size, mime, deduplicated, publicSlug,
+      url, rawUrl: url + '?raw=1', thumbUrl: url + '?variant=thumb', markdown: '![' + alt + '](' + url + ')',
+    } satisfies PublicUploadResponse)
+  })
+
+  app.get('/api/assets', auth, async request => {
+    const { visibility, kind, limit, offset } = assetListQuerySchema.parse(request.query)
+    const items = app.db.select().from(assets).where(and(
+      visibility && visibility !== 'all' ? eq(assets.visibility, visibility) : undefined,
+      kind === 'image' ? like(assets.mime, 'image/%') : kind === 'file' ? notLike(assets.mime, 'image/%') : undefined,
+    )).orderBy(desc(assets.createdAt), desc(assets.id)).limit(limit).offset(offset).all()
+    const stats = app.db.$client.prepare(
+      "SELECT count(*) totalCount, count(*) FILTER (WHERE visibility='public') publicCount, " +
+      "count(*) FILTER (WHERE visibility='private') privateCount, coalesce(sum(size),0) totalBytes FROM assets"
+    ).get() as AssetListResponse['stats']
+    const publicImageOrigin = app.env.IMG_DOMAIN ? 'https://' + app.env.IMG_DOMAIN : null
+    return { items, stats, publicImageOrigin } satisfies AssetListResponse
+  })
+
+  app.patch<IdRoute>('/api/assets/:id', auth, async (request, reply) => {
+    const { rotateSlug, ...patch } = updateAssetRequestSchema.parse(request.body)
+    const asset = byId(request.params.id)
+    if (!asset) return notFound(reply)
+    const visibility = patch.visibility ?? asset.visibility
+    const changed = visibility !== asset.visibility
+    const save = (publicSlug: string | null) => app.db.update(assets).set({
+      ...patch, publicSlug, visibilityChangedAt: changed ? Date.now() : asset.visibilityChangedAt,
+    }).where(eq(assets.id, asset.id)).returning().get()
+    const updated = visibility === 'private' ? save(null)
+      : changed || rotateSlug || !asset.publicSlug ? withFreshSlug(save) : save(asset.publicSlug)
+    drops.assetUpdated(asset.id)
+    return updated
+  })
+
+  app.delete<IdRoute>('/api/assets/:id', auth, async (request, reply) => {
+    const { force } = z.object({ force: z.enum(['0', '1']).optional() }).parse(request.query)
+    const result = await removeAsset(app, request.params.id, persist, {
+      forceDelete: force === '1' ? drops.deleted : undefined,
+    })
+    if (!result) return notFound(reply)
+    if (typeof result === 'number') return reply.code(409).send({
+      error: { code: 'ASSET_IN_USE', message: 'Asset is still referenced', details: { refCount: result } },
+    })
+    return reply.code(204).send()
   })
 
   app.get<IdRoute>('/api/assets/:id', auth, async (request, reply) =>

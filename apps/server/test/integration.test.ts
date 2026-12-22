@@ -88,6 +88,7 @@ it('boots without a frontend and requires Secure cookies in production', async (
   })
   try {
     expect((await prod.inject({ url: '/', headers: { host } })).statusCode).toBe(404)
+    expect((await prod.inject({ method: 'PUT', url: '/api/drops/upload/log-secret', headers: { host } })).statusCode).toBe(401)
     const attempt = (headers: Record<string, string>) => prod.inject({
       method: 'POST', url: '/api/auth/login', headers: { host, ...headers }, payload: { password },
     })
@@ -116,6 +117,8 @@ it('serves health and initializes WAL, FTS5 and all metadata tables idempotently
   expect(sqlite.prepare('SELECT version, name FROM schema_migrations ORDER BY version').all()).toEqual([
     { version: 1, name: '0001_initial' },
     { version: 2, name: '0002_indexes_and_checks' },
+    { version: 3, name: '0003_m2_drop_meta' },
+    { version: 4, name: '0004_m2_asset_visibility_ts' },
   ])
   const indexes = sqlite.prepare("SELECT name FROM sqlite_master WHERE type='index'").pluck().all()
   expect(indexes).toEqual(expect.arrayContaining([

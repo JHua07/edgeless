@@ -62,6 +62,7 @@ export const assetSchema = z.object({
   width: z.number().int().nullable(), height: z.number().int().nullable(),
   storageKey: id, previewKey: id.nullable(), thumbKey: id.nullable(),
   visibility: visibilitySchema, publicSlug: id.nullable(), createdAt: timestamp,
+  visibilityChangedAt: timestamp.nullable().optional(),
 })
 export const assetRefSchema = z.object({ assetId: id, refType: assetRefTypeSchema, refId: id })
 export const dropSchema = z.object({
@@ -119,3 +120,89 @@ export type UpdateNotebookRequest = z.infer<typeof updateNotebookRequestSchema>
 export type NotebookListQuery = z.infer<typeof notebookListQuerySchema>
 export type NotebookList = z.infer<typeof notebookListSchema>
 export type AssetUploadResponse = z.infer<typeof assetUploadResponseSchema>
+
+const bytes = z.number().int().nonnegative()
+const fileName = label.max(1024)
+const pageSize = z.coerce.number().int().min(1).max(200).default(50)
+export const dropWithAssetSchema = dropSchema.extend({
+  asset: assetSchema.nullable(), fileName: z.string().nullable(), fileSize: bytes.nullable(),
+})
+export const dropInitRequestSchema = z.strictObject({
+  clientId: label.max(200), kind: dropKindSchema,
+  textContent: z.string().max(200_000).optional(), fileName: fileName.optional(),
+  size: bytes.optional(), sha256: z.string().regex(/^[a-f0-9]{64}$/i).toLowerCase().optional(),
+  deviceLabel: deviceLabel.optional(),
+}).refine(data => data.kind === 'text' ? !!data.textContent?.trim()
+  : !!data.fileName && data.size !== undefined)
+export const dropInitResponseSchema = z.object({
+  drop: dropWithAssetSchema, deduplicated: z.boolean(), uploadToken: id.nullable(),
+})
+export const dropListQuerySchema = z.object({
+  after: z.coerce.number().int().nonnegative().optional(), limit: pageSize,
+  kind: dropKindSchema.optional(),
+  pinned: z.union([z.boolean(), z.stringbool({ truthy: ['1', 'true'], falsy: ['0', 'false'] })]).optional(),
+})
+export const dropListResponseSchema = z.object({
+  items: z.array(dropWithAssetSchema), latestSeq: z.number().int().nonnegative(),
+})
+export const updateDropRequestSchema = z.strictObject({ pinned: z.boolean().optional() })
+export const dropWsEventSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('drop.upsert'), drop: dropWithAssetSchema }),
+  z.object({ type: z.literal('drop.deleted'), seq: z.number().int() }),
+])
+
+export const publicUploadResponseSchema = assetSchema.pick({
+  id: true, width: true, height: true, size: true, mime: true, originalName: true,
+}).extend({
+  url: z.url(), rawUrl: z.url(), thumbUrl: z.url(), markdown: z.string(),
+  publicSlug: id, deduplicated: z.boolean(),
+})
+export const assetListQuerySchema = z.object({
+  visibility: z.enum(['all', 'public', 'private']).optional(),
+  kind: z.enum(['all', 'image', 'file']).optional(),
+  limit: pageSize, offset: z.coerce.number().int().nonnegative().default(0),
+})
+const count = z.number().int().nonnegative()
+export const assetListResponseSchema = z.object({
+  items: z.array(assetSchema),
+  stats: z.object({ totalCount: count, publicCount: count, privateCount: count, totalBytes: bytes }),
+  publicImageOrigin: z.string().nullable(),
+})
+export const updateAssetRequestSchema = z.strictObject({
+  visibility: visibilitySchema.optional(), originalName: fileName.optional(), rotateSlug: z.boolean().optional(),
+})
+
+export const refererWhitelistSchema = z.strictObject({ domains: z.array(label), allowEmpty: z.boolean() })
+export const appSettingsSchema = z.strictObject({
+  dropMaxCount: z.number().int().min(10).max(10000),
+  dropMaxDays: z.number().int().min(1).max(3650),
+  refererWhitelist: refererWhitelistSchema,
+})
+export const updateAppSettingsRequestSchema = appSettingsSchema.partial()
+export const backupItemSchema = z.object({ name: id, size: bytes, createdAt: timestamp })
+export const backupStatusSchema = z.object({
+  backups: z.array(backupItemSchema), assetBytes: bytes, assetCount: count, dbBytes: bytes,
+  lastBackupAt: timestamp.nullable(), lastGcAt: timestamp.nullable(),
+})
+
+export const EDGELESS_FILE_SHAPE_TYPE = 'edgeless-file' as const
+export type EdgelessFileShapeProps = {
+  w: number, h: number, assetId: string | null, fileName: string, mime: string, size: number,
+  status: DropStatus, progress: number,
+}
+export type DropWithAsset = z.infer<typeof dropWithAssetSchema>
+export type DropInitRequest = z.infer<typeof dropInitRequestSchema>
+export type DropInitResponse = z.infer<typeof dropInitResponseSchema>
+export type DropListQuery = Partial<z.infer<typeof dropListQuerySchema>>
+export type DropListResponse = z.infer<typeof dropListResponseSchema>
+export type UpdateDropRequest = z.infer<typeof updateDropRequestSchema>
+export type DropWsEvent = z.infer<typeof dropWsEventSchema>
+export type PublicUploadResponse = z.infer<typeof publicUploadResponseSchema>
+export type AssetListQuery = Partial<z.infer<typeof assetListQuerySchema>>
+export type AssetListResponse = z.infer<typeof assetListResponseSchema>
+export type UpdateAssetRequest = z.infer<typeof updateAssetRequestSchema>
+export type RefererWhitelist = z.infer<typeof refererWhitelistSchema>
+export type AppSettings = z.infer<typeof appSettingsSchema>
+export type UpdateAppSettingsRequest = z.infer<typeof updateAppSettingsRequestSchema>
+export type BackupItem = z.infer<typeof backupItemSchema>
+export type BackupStatus = z.infer<typeof backupStatusSchema>

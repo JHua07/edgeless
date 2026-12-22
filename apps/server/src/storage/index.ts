@@ -24,6 +24,15 @@ async function inspect(path: string) {
   }
 }
 
+export function storageSegments(key: string) {
+  if (!/^[\w-][\w.-]{0,199}$/.test(key) || key.endsWith('.') ||
+      /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(key)) {
+    throw new Error('Invalid storage key')
+  }
+  const prefix = key.replaceAll('.', '_').padEnd(4, '_')
+  return [prefix.slice(0, 2), prefix.slice(2, 4), key] as const
+}
+
 export class LocalDiskStorage implements StorageProvider {
   private readonly root: string
 
@@ -32,13 +41,9 @@ export class LocalDiskStorage implements StorageProvider {
   }
 
   private async path(key: string) {
-    if (!/^[\w-][\w.-]{0,199}$/.test(key) || key.endsWith('.') ||
-        /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(key)) {
-      throw new Error('Invalid storage key')
-    }
-    const prefix = key.replaceAll('.', '_').padEnd(4, '_')
-    const first = join(this.root, prefix.slice(0, 2))
-    const second = join(first, prefix.slice(2, 4))
+    const [a, b] = storageSegments(key)
+    const first = join(this.root, a)
+    const second = join(first, b)
     await Promise.all([this.root, first, second].map(inspect))
     return join(second, key)
   }

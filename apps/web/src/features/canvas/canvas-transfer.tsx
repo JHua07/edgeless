@@ -1,0 +1,235 @@
+import { EDGELESS_FILE_SHAPE_TYPE } from '@edgeless/shared'
+import type { DropListResponse, DropWithAsset, EdgelessFileShapeProps } from '@edgeless/shared'
+import { useQueryClient } from '@tanstack/react-query'
+import { Send } from 'lucide-react'
+import { useEffect, useEffectEvent, useState } from 'react'
+import { createPortal } from 'react-dom'
+import {
+  createShapeId, defaultHandleExternalFileContent, renderPlaintextFromRichText, toRichText,
+  AssetRecordType, useEditor, useToasts, useTranslation, useValue,
+} from 'tldraw'
+import type { Editor, TLShapeId, VecLike } from 'tldraw'
+import { api } from '../../api'
+import { maxAssetSize } from '../../lib/files'
+import { initDeviceDrop, sendExistingAsset } from '../drops/drop-actions'
+import type { InsertCanvasDrop } from '../drops/drop-actions'
+import { dropDragType, dropFiltersKey, dropsKey } from '../drops/drop-state'
+import type { DropsState } from '../drops/drop-state'
+import { assetsKey } from '../gallery/asset-queries'
+import { findOrUploadAsset } from './asset-store'
+import { completeFileCard, fileCardSize } from './edgeless-file-shape'
+
+export type CanvasTransferProps = {
+  transferTarget: HTMLElement | null
+  onInsertChange: (insert: InsertCanvasDrop | null) => void
+  onDropSent: (drop: DropWithAsset) => void
+}
+
+function insertDrop(editor: Editor, drop: DropWithAsset, point = editor.getViewportPageBounds().center) {
+  if (drop.status !== 'ready' || editor.getIsReadonly()) throw new Error('无法插入画布')
+  const id = createShapeId()
+  const asset = drop.asset
+  editor.markHistoryStoppingPoint('insert transfer drop')
+  editor.run(() => {
+    if (drop.kind === 'text' && drop.textContent) {
+      editor.createShape({
+        id, type: 'text', x: point.x - 120, y: point.y - 20,
+        props: { richText: toRichText(drop.textContent), w: 240, autoSize: false },
+      })
+    } else if (drop.kind === 'image' && asset) {
+      const assetId = AssetRecordType.createId(asset.id)
+      const naturalWidth = asset.width || 320
+      const naturalHeight = asset.height || 240
+      const scale = Math.min(1, 420 / Math.max(naturalWidth, naturalHeight))
+      const w = naturalWidth * scale
+      const h = naturalHeight * scale
+      if (!editor.getAsset(assetId)) {
+        editor.createAssets([{
+          id: assetId, typeName: 'asset', type: 'image',
+          props: {
+            src: api.assetContentUrl(asset.id, 'preview'), name: asset.originalName,
+            w: naturalWidth, h: naturalHeight, mimeType: asset.previewKey ? 'image/webp' : asset.mime,
+            isAnimated: asset.mime === 'image/gif',
+          },
+          meta: { edgelessAssetId: asset.id },
+        }])
+      }
+      editor.createShape({ id, type: 'image', x: point.x - w / 2, y: point.y - h / 2, props: { assetId, w, h } })
+    } else if (drop.kind === 'file' && asset) {
+      editor.createShape({
+        id, type: EDGELESS_FILE_SHAPE_TYPE, x: point.x - fileCardSize.w / 2, y: point.y - fileCardSize.h / 2,
+        props: {
+          ...fileCardSize, assetId: asset.id, fileName: drop.fileName ?? asset.originalName,
+          mime: asset.mime, size: asset.size, status: 'ready', progress: 100,
+        },
+      })
+    } else throw new Error('中转站文件已不可用')
+    editor.select(id)
+  })
+}
+
+export function CanvasTransfer({ transferTarget, onInsertChange, onDropSent }: CanvasTransferProps) {
+  const editor = useEditor()
+  const toasts = useToasts()
+  const { addToast } = toasts
+  const translate = useTranslation()
+  const msg = useEffectEvent(translate)
+  const client = useQueryClient()
+  const [sending, setSending] = useState(false)
+  const readonly = useValue('canvas readonly', () => editor.getIsReadonly(), [editor])
+  const hasSelection = useValue('canvas selection', () => editor.getSelectedShapeIds().length > 0, [editor])
+
+  useEffect(() => {
+    if (readonly) return
+    onInsertChange(drop => insertDrop(editor, drop))
+    const container = editor.getContainer()
+    const onDragOver = (event: DragEvent) => {
+      if (!event.dataTransfer?.types.includes(dropDragType)) return
+      event.preventDefault()
+      event.stopPropagation()
+      event.dataTransfer.dropEffect = 'copy'
+    }
+    const onDrop = (event: DragEvent) => {
+      if (!event.dataTransfer?.types.includes(dropDragType)) return
+      event.preventDefault()
+      event.stopPropagation()
+      const seq = Number(event.dataTransfer.getData(dropDragType))
+      const main = client.getQueryData<DropsState>(dropsKey)
+      const filtered = client.getQueriesData<DropListResponse>({ queryKey: dropFiltersKey })
+      const drop = main?.deletedSeqs?.includes(seq) ? undefined : (
+        main?.items.find(item => item.seq === seq)
+        ?? filtered.flatMap(([, data]) => data?.items ?? []).find(item => item.seq === seq)
+      )
+      if (drop) {
+        try {
+          insertDrop(editor, drop, editor.screenToPage({ x: event.clientX, y: event.clientY }))
+          return
+        } catch {
+          // The item may have been deleted while it was being dragged.
+        }
+      }
+      addToast({ title: '无法放入画布，中转内容已不可用。', severity: 'error' })
+    }
+    container.addEventListener('dragover', onDragOver, true)
+    container.addEventListener('drop', onDrop, true)
+    return () => {
+      onInsertChange(null)
+      container.removeEventListener('dragover', onDragOver, true)
+      container.removeEventListener('drop', onDrop, true)
+    }
+  }, [addToast, client, editor, onInsertChange, readonly])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const pending = new Set<TLShapeId>()
+    function updateFile(id: TLShapeId, props: Partial<EdgelessFileShapeProps>) {
+      const shape = editor.isDisposed ? null : editor.getShape(id)
+      if (shape?.type === EDGELESS_FILE_SHAPE_TYPE && shape.props.status === 'uploading') {
+        editor.run(() => editor.updateShape({ id, type: EDGELESS_FILE_SHAPE_TYPE, props }), {
+          history: 'ignore', ignoreShapeLock: true,
+        })
+      }
+    }
+
+    async function handleFiles(files: File[], point?: VecLike) {
+      if (files.length > editor.options.maxFilesAtOnce) {
+        addToast({ title: `每次最多可添加 ${editor.options.maxFilesAtOnce} 个文件。`, severity: 'error' })
+        return
+      }
+      const images: File[] = []
+      const attachments: File[] = []
+      for (const file of files) {
+        if (file.size > maxAssetSize) {
+          addToast({ title: `「${file.name}」超过 20 MiB。`, severity: 'error' })
+        } else if (file.type.startsWith('image/')) images.push(file)
+        else attachments.push(file)
+      }
+      const center = point ?? (editor.inputs.getShiftKey()
+        ? editor.inputs.getCurrentPagePoint()
+        : editor.getViewportPageBounds().center)
+      const uploads = attachments.map((file, index) => {
+        const id = createShapeId()
+        return { id, file, type: EDGELESS_FILE_SHAPE_TYPE, x: center.x - fileCardSize.w / 2,
+          y: center.y - fileCardSize.h / 2 + (index + Number(images.length > 0)) * (fileCardSize.h + 12),
+          props: { ...fileCardSize, assetId: null, fileName: file.name, mime: file.type, size: file.size,
+            status: 'uploading' as const, progress: 0 },
+        }
+      })
+      if (uploads.length) {
+        editor.run(() => {
+          editor.createShapes(uploads.map(({ file: _file, ...shape }) => shape))
+          if (!images.length) editor.select(...uploads.map(({ id }) => id))
+        }, { history: 'ignore' })
+      }
+      const transfers = uploads.map(async ({ file, id }) => {
+        pending.add(id)
+        try {
+          let lastProgress = 0
+          let lastUpdate = performance.now()
+          const asset = await findOrUploadAsset(file, controller.signal, progress => {
+            const now = performance.now()
+            if (progress === lastProgress || (progress - lastProgress < 15 && now - lastUpdate < 400)) return
+            updateFile(id, { progress })
+            lastProgress = progress
+            lastUpdate = now
+          })
+          if (!controller.signal.aborted && !editor.isDisposed) completeFileCard(editor, id, asset)
+          void client.invalidateQueries({ queryKey: assetsKey })
+        } catch {
+          updateFile(id, { status: 'failed' })
+          if (!controller.signal.aborted) addToast({ title: `「${file.name}」上传失败。`, severity: 'error' })
+        } finally {
+          pending.delete(id)
+        }
+      })
+      if (images.length) await defaultHandleExternalFileContent(editor, { point, files: images }, { toasts, msg, maxAssetSize })
+      await Promise.all(transfers)
+    }
+    editor.registerExternalContentHandler('files', ({ files, point }) => handleFiles(files, point))
+    return () => {
+      for (const id of pending) updateFile(id, { status: 'failed' })
+      controller.abort()
+    }
+  }, [addToast, client, editor, toasts])
+
+  async function sendSelection() {
+    const shapes = editor.getSelectedShapes()
+    setSending(true)
+    let sent = 0
+    let skipped = 0
+    let failed = 0
+    try {
+      for (const shape of shapes) {
+        try {
+          if (shape.type === 'text' || shape.type === 'note') {
+            const text = renderPlaintextFromRichText(editor, shape.props.richText)
+            if (!text.trim()) { skipped++; continue }
+            const { drop } = await initDeviceDrop({ kind: 'text', textContent: text })
+            onDropSent(drop)
+          } else {
+            const id = shape.type === EDGELESS_FILE_SHAPE_TYPE && shape.props.status === 'ready' ? shape.props.assetId
+              : shape.type === 'image' && shape.props.assetId ? editor.getAsset(shape.props.assetId)?.meta.edgelessAssetId : null
+            if (typeof id !== 'string') { skipped++; continue }
+            const asset = await api.asset(id)
+            onDropSent(await sendExistingAsset(asset, shape.type === 'image' ? 'image' : 'file'))
+          }
+          sent++
+        } catch {
+          failed++
+        }
+      }
+      const parts = [`已发送 ${sent} 项到中转站`]
+      if (skipped) parts.push(`${skipped} 项无可发送内容`)
+      if (failed) parts.push(`${failed} 项发送失败`)
+      addToast({ title: parts.join('，'), severity: failed || !sent ? 'warning' : 'success' })
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return transferTarget && createPortal(
+    <button className="button" disabled={!hasSelection || sending} onClick={() => void sendSelection()}>
+      <Send size={15} aria-hidden="true" />{sending ? '正在发送…' : '发送到中转站'}
+    </button>, transferTarget,
+  )
+}

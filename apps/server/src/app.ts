@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import Fastify from 'fastify'
+import Fastify, { type FastifyRequest } from 'fastify'
 import cookie from '@fastify/cookie'
 import websocket from '@fastify/websocket'
 import rateLimit from '@fastify/rate-limit'
@@ -8,10 +8,14 @@ import type { HealthzResponse } from '@edgeless/shared'
 import { loadEnv, type Env, type EnvInput } from './config/env.js'
 import { openDatabase, type Db } from './db/index.js'
 import { LocalDiskStorage, type StorageProvider } from './storage/index.js'
+import { SessionSockets } from './modules/auth/sockets.js'
 import { registerAuth } from './modules/auth/index.js'
 import { isolateHosts, registerWeb } from './modules/routing/index.js'
 import { registerImages } from './modules/routing/images.js'
 import { registerAssets } from './modules/assets/index.js'
+import { registerDrops } from './modules/drops/index.js'
+import { registerBackup } from './modules/backup/index.js'
+import { registerSettings } from './modules/settings/index.js'
 import { registerNotebooks } from './modules/notebooks/index.js'
 import { registerSync } from './modules/sync/index.js'
 import { fail } from './errors.js'
@@ -24,6 +28,7 @@ declare module 'fastify' {
     db: Db
     storage: StorageProvider
     renewalIntervalMs: number
+    persistDirtyRooms: () => void
   }
 }
 
@@ -34,6 +39,7 @@ export interface AppOptions {
   persistDelayMs?: number
   maxPersistIntervalMs?: number
   snapshotIntervalMs?: number
+  maintenanceIntervalMs?: number
   storage?: StorageProvider
 }
 
@@ -43,7 +49,18 @@ export async function buildApp(options: AppOptions = {}) {
     input.ADMIN_PASSWORD_HASH = options.adminPasswordHash
   }
   const env = loadEnv(input)
-  const app = Fastify({ trustProxy: env.TRUST_PROXY, logger: env.NODE_ENV !== 'test' })
+  const app = Fastify({
+    trustProxy: env.TRUST_PROXY,
+    logger: env.NODE_ENV !== 'test' && {
+      serializers: {
+        req: (req: FastifyRequest) => ({
+          method: req.method, host: req.host, version: req.headers['accept-version']?.toString(),
+          remoteAddress: req.ip, remotePort: req.socket?.remotePort,
+          url: req.url.replace(/(\/api\/drops\/upload\/).*/, '$1[redacted]'),
+        }),
+      },
+    },
+  })
   const db = openDatabase(env.DATA_DIR)
   app.addHook('onClose', async () => db.$client.close())
   try {
@@ -69,20 +86,25 @@ export async function buildApp(options: AppOptions = {}) {
     await app.register(websocket, { options: { maxPayload: 4 * 1024 * 1024 } })
     isolateHosts(app)
     await app.register(rateLimit, { global: false })
-    const sync = registerSync(app, options)
+    const sockets = new SessionSockets(db)
+    const sync = registerSync(app, options, sockets)
     const cleanup = setInterval(() => {
       try {
         prune.run(Date.now())
-        sync.pruneInvalidAuthSessions()
+        sockets.pruneInvalidAuthSessions()
       } catch (error) {
         app.log.error(error, 'Failed to prune expired sessions')
       }
     }, 60 * 60 * 1000).unref()
     app.addHook('onClose', async () => clearInterval(cleanup))
     app.get('/healthz', async (): Promise<HealthzResponse> => ({ ok: true, version, uptime: process.uptime() }))
-    registerAuth(app, sync)
+    registerAuth(app, sockets)
     registerImages(app)
-    await registerAssets(app)
+    app.decorate('persistDirtyRooms', () => sync.persistAllDirty())
+    const drops = registerDrops(app, sockets)
+    await registerAssets(app, app.persistDirtyRooms, drops)
+    registerSettings(app)
+    registerBackup(app, drops.prune, app.persistDirtyRooms, options.maintenanceIntervalMs)
     registerNotebooks(app, sync)
     await registerWeb(app)
     return app

@@ -4,13 +4,17 @@ import { useEffect, useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Tldraw } from 'tldraw'
 import 'tldraw/tldraw.css'
+import './file-shape.css'
 import { api } from '../../api'
 import { notebookListsKey } from '../notebooks/queries'
 import { createEdgelessAssetStore, maxAssetSize } from './asset-store'
+import { CanvasTransfer } from './canvas-transfer'
+import type { CanvasTransferProps } from './canvas-transfer'
+import { shapeUtils, syncedShapeUtils } from './edgeless-file-shape'
 
 const assets = createEdgelessAssetStore()
 
-type CanvasProps = {
+type CanvasProps = CanvasTransferProps & {
   notebookId: string
   statusTarget: HTMLElement | null
   onUnsyncedRiskChange: (hasRisk: boolean) => void
@@ -37,10 +41,10 @@ export default function NotebookCanvas(props: CanvasProps) {
   )
 }
 
-function CanvasSession({ notebookId, statusTarget, onUnsyncedRiskChange, retry }: CanvasProps & { retry: () => void }) {
+function CanvasSession({ notebookId, statusTarget, onUnsyncedRiskChange, retry, ...transfer }: CanvasProps & { retry: () => void }) {
   const uri = new URL(`/ws/notebooks/${encodeURIComponent(notebookId)}`, window.location.href)
   uri.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  const store = useSync({ uri: uri.href, assets })
+  const store = useSync({ uri: uri.href, assets, shapeUtils: syncedShapeUtils })
   const [waitingTooLong, setWaitingTooLong] = useState(false)
 
   useEffect(() => {
@@ -96,8 +100,10 @@ function CanvasSession({ notebookId, statusTarget, onUnsyncedRiskChange, retry }
       )}
       {store.status === 'synced-remote' ? (
         <div className="canvas-container">
-          <Tldraw store={store} licenseKey={import.meta.env.VITE_TLDRAW_LICENSE_KEY || undefined}
-            locale="zh-cn" maxAssetSize={maxAssetSize} />
+          <Tldraw store={store} shapeUtils={shapeUtils} licenseKey={import.meta.env.VITE_TLDRAW_LICENSE_KEY || undefined}
+            locale="zh-cn" maxAssetSize={maxAssetSize}>
+            <CanvasTransfer {...transfer} />
+          </Tldraw>
         </div>
       ) : (
         <div className="canvas-message">

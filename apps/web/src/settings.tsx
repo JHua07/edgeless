@@ -5,6 +5,9 @@ import { useState } from 'react'
 import type { FormEvent, Ref } from 'react'
 import { api, isUnauthorized } from './api'
 import { describeDevice } from './device'
+import { BackupSettings } from './features/settings/backup-settings'
+import { PolicySettings } from './features/settings/policy-settings'
+import { UploadExamples } from './features/settings/upload-examples'
 
 const sessionsKey = ['sessions'] as const
 export const tokensKey = ['tokens'] as const
@@ -160,7 +163,10 @@ export function Settings({ session, onSignOut, onCreateToken, creatingToken, nam
             ))}
           </ul>
         )}
+        <UploadExamples />
       </section>
+      <PolicySettings />
+      <BackupSettings />
     </div>
   )
 }

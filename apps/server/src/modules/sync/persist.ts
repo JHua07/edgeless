@@ -1,4 +1,5 @@
 import type { RoomSnapshot } from '@tldraw/sync-core'
+import { EDGELESS_FILE_SHAPE_TYPE } from '@edgeless/shared'
 import type { Db } from '../../db/index.js'
 import { refreshNotebookIndex } from '../notebooks/fts.js'
 
@@ -13,7 +14,7 @@ function indexDocument(snapshot: RoomSnapshot) {
     const record = state as typeof state & {
       meta?: { edgelessAssetId?: unknown }
       type?: string
-      props?: { richText?: unknown, text?: unknown }
+      props?: { richText?: unknown, text?: unknown, fileName?: unknown, assetId?: unknown }
     }
     const id = record.meta?.edgelessAssetId
     if (typeof id === 'string') ids.add(id)
@@ -29,8 +30,13 @@ function indexDocument(snapshot: RoomSnapshot) {
         for (const child of Object.values(value)) values.push(child)
       }
     }
-    if (record.typeName !== 'shape' || !searchable.has(record.type ?? '')) continue
+    if (record.typeName !== 'shape') continue
     const props = record.props
+    if (record.type === EDGELESS_FILE_SHAPE_TYPE) {
+      if (typeof props?.assetId === 'string') ids.add(props.assetId)
+      if (typeof props?.fileName === 'string') text.push(props.fileName)
+    }
+    if (!searchable.has(record.type ?? '')) continue
     if (typeof props?.text === 'string') text.push(props.text)
     const nodes = [props?.richText]
     const spans: string[] = []

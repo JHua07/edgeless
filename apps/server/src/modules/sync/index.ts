@@ -2,84 +2,63 @@ import { randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import type { WebSocket } from '@fastify/websocket'
 import { TLSocketRoom, type RoomSnapshot } from '@tldraw/sync-core'
-import { createTLSchema, type TLRecord } from '@tldraw/tlschema'
+import { createTLSchema, defaultShapeSchemas, type TLRecord } from '@tldraw/tlschema'
+import { T } from '@tldraw/validate'
+import { EDGELESS_FILE_SHAPE_TYPE, type EdgelessFileShapeProps } from '@edgeless/shared'
 import { z } from 'zod'
 import type { AppOptions } from '../../app.js'
 import { notFound } from '../../errors.js'
+import type { SessionSockets } from '../auth/sockets.js'
 import { requireSession } from '../auth/guards.js'
 import { persistRoom } from './persist.js'
 
 interface RoomEntry {
   room: TLSocketRoom<TLRecord>
-  sockets: Map<string, { socket: WebSocket, authSessionId: string }>
+  sockets: Map<string, WebSocket>
   dirtySince: number | null
   retryCount: number
   timer?: NodeJS.Timeout
 }
 
+export function createCanvasSchema() {
+  const props = {
+    w: T.number, h: T.number, assetId: T.string.nullable(), fileName: T.string, mime: T.string,
+    size: T.number, status: T.literalEnum('uploading', 'ready', 'failed'), progress: T.number,
+  } satisfies { [K in keyof EdgelessFileShapeProps]: T.Validator<EdgelessFileShapeProps[K]> }
+  return createTLSchema({ shapes: { ...defaultShapeSchemas, [EDGELESS_FILE_SHAPE_TYPE]: { props } } })
+}
+
 export class NotebookSyncManager {
   private readonly rooms = new Map<string, RoomEntry>()
-  private readonly schema = createTLSchema()
+  private readonly schema = createCanvasSchema()
 
   constructor(
     private readonly app: FastifyInstance,
+    private readonly sessions: SessionSockets,
     private readonly persistDelayMs = 5000,
     private readonly snapshotIntervalMs = 30 * 60 * 1000,
     private readonly maxPersistIntervalMs = 30_000,
   ) {}
 
-  private expiresAt(authSessionId: string) {
-    return this.app.db.$client.prepare('SELECT expires_at FROM sessions WHERE id = ?')
-      .pluck().get(authSessionId) as number | undefined
-  }
-
-  disconnectAuthSession(authSessionId: string) {
-    for (const entry of this.rooms.values()) {
-      for (const [sessionId, client] of entry.sockets) {
-        if (client.authSessionId !== authSessionId) continue
-        client.socket.close(4001, 'session_revoked')
-        // Drop the sync session synchronously, before the peer acknowledges close.
-        entry.room.closeSession(sessionId)
-      }
-    }
-  }
-
-  pruneInvalidAuthSessions() {
-    const ids = new Set<string>()
-    for (const entry of this.rooms.values()) {
-      for (const client of entry.sockets.values()) ids.add(client.authSessionId)
-    }
-    for (const id of ids) {
-      if ((this.expiresAt(id) ?? 0) <= Date.now()) this.disconnectAuthSession(id)
-    }
-  }
-
   connect(id: string, sessionId: string, authSessionId: string, socket: WebSocket) {
-    // Re-read on the deadline to honor renewals. A 30-day session exceeds Node's timer limit.
-    let expiryTimer: NodeJS.Timeout
-    const checkExpiry = () => {
-      const remaining = (this.expiresAt(authSessionId) ?? 0) - Date.now()
-      if (remaining <= 0) {
-        socket.close(4001, 'session_revoked')
-        this.disconnectAuthSession(authSessionId)
-        return false
-      }
-      expiryTimer = setTimeout(checkExpiry, Math.min(remaining, 2_147_483_647)).unref()
-      return true
-    }
-    if (!checkExpiry()) return
-    socket.once('close', () => clearTimeout(expiryTimer))
     const entry = this.rooms.get(id) ?? this.load(id)
     if (entry === null) return socket.close(1011, 'corrupt_snapshot')
     if (!entry) return socket.close()
+    if (!this.sessions.track(authSessionId, socket, () => {
+      // Drop sync state before the peer acknowledges close, unless a new socket took over.
+      if (entry.sockets.get(sessionId) === socket) entry.room.closeSession(sessionId)
+    })) {
+      if (!entry.sockets.size) this.flush(id, entry)
+      return
+    }
     const previous = entry.sockets.get(sessionId)
-    entry.sockets.set(sessionId, { socket, authSessionId })
-    previous?.socket.close()
+    entry.sockets.set(sessionId, socket)
+    previous?.close()
     entry.room.handleSocketConnect({ sessionId, socket })
     // Sync-core retains disconnected sessions for reconnection. Release the last
     // socket's room immediately instead of waiting for that grace period.
     socket.once('close', () => {
-      if (entry.sockets.get(sessionId)?.socket !== socket) return
+      if (entry.sockets.get(sessionId) !== socket) return
       entry.sockets.delete(sessionId)
       if (!entry.sockets.size) this.flush(id, entry)
     })
@@ -153,6 +132,19 @@ export class NotebookSyncManager {
     }
   }
 
+  persistAllDirty() {
+    // Backup and GC call this outside a transaction. A successful flush can
+    // clear the dirty flag so each GC candidate only saves intervening edits.
+    for (const [id, entry] of this.rooms) {
+      if (entry.dirtySince === null) continue
+      this.persistIfDirty(id)
+      clearTimeout(entry.timer)
+      entry.dirtySince = null
+      entry.retryCount = 0
+      if (!entry.sockets.size) this.closeNotebookRoom(id)
+    }
+  }
+
   private flush(id: string, entry: RoomEntry, close = false) {
     if (entry !== this.rooms.get(id)) return
     clearTimeout(entry.timer)
@@ -196,8 +188,8 @@ export class NotebookSyncManager {
 
 const query = z.object({ sessionId: z.string().min(1).optional() })
 
-export function registerSync(app: FastifyInstance, options: AppOptions) {
-  const sync = new NotebookSyncManager(app, options.persistDelayMs, options.snapshotIntervalMs, options.maxPersistIntervalMs)
+export function registerSync(app: FastifyInstance, options: AppOptions, sessions: SessionSockets) {
+  const sync = new NotebookSyncManager(app, sessions, options.persistDelayMs, options.snapshotIntervalMs, options.maxPersistIntervalMs)
   app.addHook('onClose', async () => sync.close())
   const exists = app.db.$client.prepare('SELECT 1 FROM notebooks WHERE id = ? AND deleted_at IS NULL')
   app.get<{ Params: { id: string }, Querystring: z.infer<typeof query> }>('/ws/notebooks/:id', {

@@ -20,7 +20,7 @@ export function isolateHosts(app: FastifyInstance) {
       if (route === imageRoute && (request.method === 'GET' || request.method === 'HEAD')) return
       return notFound(reply)
     }
-    if (host === APP_DOMAIN && route !== imageRoute) return
+    if (host === APP_DOMAIN && (!IMG_DOMAIN || route !== imageRoute)) return
     if (loopback.has(host) && route === '/healthz' && request.method === 'GET') return
     return notFound(reply)
   })

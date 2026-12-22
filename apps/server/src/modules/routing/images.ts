@@ -1,3 +1,4 @@
+import { isIP } from 'node:net'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { and, eq } from 'drizzle-orm'
 import type { Asset } from '@edgeless/shared'
@@ -24,6 +25,7 @@ function httpHostname(value: string) {
 
 function allowedHostname(entry: string) {
   const value = entry.trim()
+  if (isIP(value)) return value
   if (/^https?:\/\//i.test(value)) return httpHostname(value)
   if (/[\\/?#@\s]/.test(value)) return
   return httpHostname('https://' + value)

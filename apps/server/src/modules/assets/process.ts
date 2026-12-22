@@ -16,7 +16,7 @@ function isSvg(text: string) {
   return /^\s*<svg(?=[\s/>])/i.test(text.slice(offset))
 }
 
-async function sniff(buffer: Buffer) {
+export async function sniff(buffer: Buffer) {
   // Truncated signatures can cause the detector to run out of input.
   const detected = await fileTypeFromBuffer(buffer).catch(() => undefined)
   if (detected && detected.ext !== 'xml') return detected.mime

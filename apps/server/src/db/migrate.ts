@@ -88,6 +88,29 @@ const migrations = [
       CREATE INDEX idx_drops_created_at ON drops(created_at DESC);
     `,
   },
+  {
+    version: 3,
+    name: '0003_m2_drop_meta',
+    sql: `
+      ALTER TABLE drops ADD COLUMN file_name TEXT;
+      ALTER TABLE drops ADD COLUMN file_size INTEGER;
+      CREATE INDEX idx_drops_asset ON drops(asset_id);
+      CREATE INDEX idx_notebooks_thumb ON notebooks(thumb_asset_id);
+    `,
+  },
+  {
+    version: 4,
+    name: '0004_m2_asset_visibility_ts',
+    sql: `
+      ALTER TABLE assets ADD COLUMN visibility_changed_at INTEGER;
+      UPDATE assets SET public_slug = NULL, visibility_changed_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
+        WHERE visibility = 'private' AND public_slug IS NOT NULL;
+      ALTER TABLE drops ADD COLUMN declared_sha256 TEXT;
+      UPDATE drops SET declared_sha256 = (SELECT sha256 FROM assets WHERE assets.id = drops.asset_id)
+        WHERE asset_id IS NOT NULL AND deleted_at IS NULL;
+      UPDATE drops SET text_content = NULL, file_name = NULL, asset_id = NULL WHERE deleted_at IS NOT NULL;
+    `,
+  },
 ]
 
 export function migrate(sqlite: Database.Database) {

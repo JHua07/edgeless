@@ -1,4 +1,4 @@
-import type { NotebookListQuery, SessionInfo } from '@edgeless/shared'
+import type { DropWithAsset, NotebookListQuery, SessionInfo } from '@edgeless/shared'
 import { QueryClient, QueryClientProvider, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   BookOpen, Images, Inbox, Layers2, PanelLeft, Settings2, X,
@@ -6,6 +6,10 @@ import {
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import { api } from './api'
+import type { InsertCanvasDrop } from './features/drops/drop-actions'
+import { TransferStation } from './features/drops/transfer-station'
+import { useDropsSync } from './features/drops/use-drops-sync'
+import { Gallery } from './features/gallery/gallery'
 import { NotebookEditor } from './features/notebooks/notebook-editor'
 import { NotebookList } from './features/notebooks/notebook-list'
 import { NotebookNavigation, notebookSections } from './features/notebooks/notebook-navigation'
@@ -46,28 +50,6 @@ const mobileTabs = [
   { view: 'gallery', label: '图库', icon: Images },
 ] as const
 
-function EmptyState({ icon: Icon, title, children }: {
-  icon: typeof BookOpen
-  title: string
-  children: string
-}) {
-  return (
-    <div className="empty-state">
-      <div className="empty-icon"><Icon size={25} aria-hidden="true" /></div>
-      <h2>{title}</h2>
-      <p>{children}</p>
-    </div>
-  )
-}
-
-function DropPlaceholder() {
-  return (
-    <EmptyState icon={Inbox} title="中转站即将开放">
-      这里将支持存放文本、图片和不超过 20 MB 的文件，并拖入画布。
-    </EmptyState>
-  )
-}
-
 export function Shell(props: ShellProps) {
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }))
   return <QueryClientProvider client={client}><Workspace {...props} /></QueryClientProvider>
@@ -80,6 +62,11 @@ function Workspace({ session, onSignOut }: ShellProps) {
   const [selected, setSelected] = useState<View | null>(null)
   const [filters, setFilters] = useState<NotebookListQuery>({ view: 'all' })
   const [notebookId, setNotebookId] = useState<string | null>(null)
+  const [insertOnCanvas, setInsertOnCanvas] = useState<InsertCanvasDrop | null>(null)
+  const drops = useDropsSync()
+  const { applyEvent } = drops
+  const onInsertChange = useCallback((insert: InsertCanvasDrop | null) => setInsertOnCanvas(() => insert), [])
+  const onDropSent = useCallback((drop: DropWithAsset) => applyEvent({ type: 'drop.upsert', drop }), [applyEvent])
   const [createdToken, setCreatedToken] = useState<string | null>(null)
   const [creatingToken, setCreatingToken] = useState(false)
   const nameInput = useRef<HTMLInputElement>(null)
@@ -95,13 +82,13 @@ function Workspace({ session, onSignOut }: ShellProps) {
   }, [closeDrawer])
 
   useEffect(() => {
-    if (mobile || !drawerOpen) return
+    if (!drawerOpen || (mobile && !notebookId)) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) dismissDrawer()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [mobile, drawerOpen, dismissDrawer])
+  }, [mobile, notebookId, drawerOpen, dismissDrawer])
   const view = selected === 'drop' && !mobile ? 'notebooks' : selected ?? (mobile ? 'drop' : 'notebooks')
   const showNotebooks = view === 'notebooks'
   const editorId = showNotebooks ? notebookId : null
@@ -175,7 +162,7 @@ function Workspace({ session, onSignOut }: ShellProps) {
       <PanelLeft size={19} aria-hidden="true" />
     </button>
   )
-  const drawerToggle = !mobile && (
+  const drawerToggle = (!mobile || editorId !== null) && (
     <button ref={drawerToggleRef} className="button drawer-toggle" aria-expanded={drawerOpen}
       aria-controls={drawerOpen ? 'drop-drawer' : undefined} onClick={toggleDrawer}>
       <Inbox size={17} aria-hidden="true" />中转站
@@ -218,23 +205,28 @@ function Workspace({ session, onSignOut }: ShellProps) {
         </header>}
         <div className="workspace-body">
           <main ref={mainPane} tabIndex={-1} className={`main-pane ${editorId ? 'editor-pane' : showNotebooks ? 'notebooks-pane'
-            : view === 'settings' ? 'settings-pane' : 'placeholder-pane'}`}>
+            : view === 'settings' ? 'settings-pane' : ''}`}>
             {editorId && <NotebookEditor key={editorId} id={editorId} folders={folders} leading={sidebarToggle} trailing={drawerToggle}
-              onBack={() => { if (confirmLeavingCanvas()) setNotebookId(null) }} onRemove={closeRemovedNotebook}
-              confirmRemove={confirmRemove} onUnsyncedRiskChange={onUnsyncedRiskChange} />}
+              onBack={() => {
+                if (!confirmLeavingCanvas()) return
+                setNotebookId(null)
+                if (mobile) closeDrawer()
+              }} onRemove={closeRemovedNotebook}
+              confirmRemove={confirmRemove} onUnsyncedRiskChange={onUnsyncedRiskChange}
+              onInsertChange={onInsertChange} onDropSent={onDropSent} />}
             {showNotebooks && !editorId && <>
               {(mobile || !sidebarOpen) && filtersNav}
               {listFeedback ?? <NotebookList notebooks={list.data ?? []} folders={folders} onOpen={openNotebook}
                 onRemove={closeRemovedNotebook} emptyMessage={emptyMessage} />}
             </>}
-            {view === 'gallery' && <EmptyState icon={Images} title="图库即将开放">这里将用于查看和管理图床中的图片。</EmptyState>}
-            {view === 'drop' && <DropPlaceholder />}
+            {view === 'gallery' && <Gallery />}
+            {view === 'drop' && <TransferStation sync={drops} />}
             {view === 'settings' && (
               <Settings session={session} onSignOut={onSignOut} onCreateToken={createToken}
                 creatingToken={creatingToken} nameInput={nameInput} />
             )}
           </main>
-          {!mobile && drawerOpen && (
+          {drawerOpen && (!mobile || editorId !== null) && (
             <aside className="drawer" id="drop-drawer" aria-label="中转站">
               <header className="drawer-header">
                 <h2>中转站</h2>
@@ -242,7 +234,7 @@ function Workspace({ session, onSignOut }: ShellProps) {
                   <X size={19} aria-hidden="true" />
                 </button>
               </header>
-              <DropPlaceholder />
+              <TransferStation sync={drops} insertOnCanvas={editorId ? insertOnCanvas : null} />
             </aside>
           )}
         </div>

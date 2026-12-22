@@ -1,21 +1,26 @@
-import type { Folder, Notebook } from '@edgeless/shared'
+import type { DropWithAsset, Folder, Notebook } from '@edgeless/shared'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { ArrowLeft, Archive } from 'lucide-react'
 import { Component, lazy, Suspense, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api, HttpError } from '../../api'
+import type { InsertCanvasDrop } from '../drops/drop-actions'
 import { NotebookActions } from './notebook-actions'
 import { notebookKey, useNotebookCache } from './queries'
 
 const NotebookCanvas = lazy(() => import('../canvas/notebook-canvas'))
 
-export function NotebookEditor({ id, folders, onBack, onRemove, confirmRemove, onUnsyncedRiskChange, leading, trailing }: {
+export function NotebookEditor({
+  id, folders, onBack, onRemove, confirmRemove, onUnsyncedRiskChange, onInsertChange, onDropSent, leading, trailing,
+}: {
   id: string
   folders: Folder[]
   onBack: () => void
   onRemove: (id: string) => void
   confirmRemove: (id: string) => boolean
   onUnsyncedRiskChange: (hasRisk: boolean) => void
+  onInsertChange: (insert: InsertCanvasDrop | null) => void
+  onDropSent: (drop: DropWithAsset) => void
   leading?: ReactNode
   trailing?: ReactNode
 }) {
@@ -25,6 +30,7 @@ export function NotebookEditor({ id, folders, onBack, onRemove, confirmRemove, o
     refetchInterval: 30_000,
   })
   const [statusTarget, setStatusTarget] = useState<HTMLDivElement | null>(null)
+  const [transferTarget, setTransferTarget] = useState<HTMLDivElement | null>(null)
   const missing = metadata.error instanceof HttpError && metadata.error.status === 404
   const notebook = metadata.isFetchedAfterMount && !missing ? metadata.data : undefined
   const trashed = notebook && notebook.deletedAt !== null
@@ -37,6 +43,7 @@ export function NotebookEditor({ id, folders, onBack, onRemove, confirmRemove, o
         {notebook && !trashed ? <NotebookTitle notebook={notebook} /> : <h1>{notebook?.title ?? '笔记本'}</h1>}
         {notebook && !trashed && <div className="editor-tools">
           <div ref={setStatusTarget} />
+          <div ref={setTransferTarget} />
           <NotebookActions notebook={notebook} folders={folders} editor onRemove={onRemove} confirmRemove={confirmRemove} />
         </div>}
         {trailing}
@@ -62,7 +69,8 @@ export function NotebookEditor({ id, folders, onBack, onRemove, confirmRemove, o
       ) : (
         <CanvasBoundary>
           <Suspense fallback={<div className="canvas-message" role="status">正在加载画布工具…</div>}>
-            <NotebookCanvas notebookId={id} statusTarget={statusTarget} onUnsyncedRiskChange={onUnsyncedRiskChange} />
+            <NotebookCanvas notebookId={id} statusTarget={statusTarget} transferTarget={transferTarget}
+              onUnsyncedRiskChange={onUnsyncedRiskChange} onInsertChange={onInsertChange} onDropSent={onDropSent} />
           </Suspense>
         </CanvasBoundary>
       )}

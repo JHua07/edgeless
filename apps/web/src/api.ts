@@ -1,4 +1,8 @@
 import {
+  apiErrorSchema, appSettingsSchema, assetListQuerySchema, assetListResponseSchema,
+  backupItemSchema, backupStatusSchema, dropInitRequestSchema, dropInitResponseSchema,
+  dropListQuerySchema, dropListResponseSchema, dropWithAssetSchema,
+  updateAppSettingsRequestSchema, updateAssetRequestSchema, updateDropRequestSchema,
   assetSchema,
   assetUploadResponseSchema,
   apiTokenInfoSchema,
@@ -18,12 +22,15 @@ import {
   updateNotebookRequestSchema,
 } from '@edgeless/shared'
 import type {
+  ApiError, AppSettings, AssetListQuery, AssetListResponse, BackupItem, BackupStatus,
+  DropInitRequest, DropInitResponse, DropListQuery, DropListResponse, DropWithAsset, PublicUploadResponse,
+  UpdateAppSettingsRequest, UpdateAssetRequest, UpdateDropRequest,
   Asset, AssetUploadResponse, CreateApiTokenRequest, CreateFolderRequest, CreateNotebookRequest,
   Folder, LoginRequest, Notebook, NotebookListQuery, UpdateFolderRequest, UpdateNotebookRequest,
 } from '@edgeless/shared'
 
 export class HttpError extends Error {
-  constructor(readonly status: number) {
+  constructor(readonly status: number, readonly error?: ApiError['error']) {
     super(`HTTP ${status}`)
   }
 }
@@ -45,12 +52,20 @@ export function onUnauthorized(listener: () => void) {
   return () => { unauthorizedListeners.delete(listener) }
 }
 
+export function notifyUnauthorized() {
+  unauthorizedListeners.forEach(listener => listener())
+}
+
+function parseApiError(data: unknown) {
+  return apiErrorSchema.safeParse(data).data?.error
+}
+
 async function request(path: string, init?: RequestInit) {
   const response = await fetch(path, { ...init, credentials: 'same-origin', cache: 'no-store' })
   if (response.status === 401 && path !== '/api/auth/login' && !init?.signal?.aborted) {
-    unauthorizedListeners.forEach(listener => listener())
+    notifyUnauthorized()
   }
-  if (!response.ok) throw new HttpError(response.status)
+  if (!response.ok) throw new HttpError(response.status, parseApiError(await response.json().catch(() => null)))
   return response
 }
 
@@ -72,6 +87,72 @@ const resource = (collection: string, id: string) => `/api/${collection}/${encod
 
 export function assetContentUrl(id: string, variant?: 'preview' | 'thumb' | 'raw') {
   return `${resource('assets', id)}/content${variant ? `?variant=${variant}` : ''}`
+}
+
+export function publicAssetUrl(
+  asset: Asset, publicImageOrigin: string | null, variant: 'preview' | 'raw' | 'thumb' = 'preview',
+): PublicUploadResponse['url'] | null {
+  if (asset.visibility !== 'public' || !asset.publicSlug) return null
+  const filename = asset.originalName.split('/').at(-1) ?? ''
+  const dot = filename.lastIndexOf('.')
+  const suffix = dot > 0 ? filename.slice(dot) : ''
+  const ext = asset.previewKey ? '.webp' : /^\.[a-z0-9]+$/i.test(suffix) ? suffix : ''
+  const base = publicImageOrigin ?? window.location.origin
+  const query = variant === 'raw' ? '?raw=1' : variant === 'thumb' ? '?variant=thumb' : ''
+  return `${base}/i/${encodeURIComponent(asset.publicSlug)}${ext}${query}`
+}
+
+export function uploadDropFile(
+  uploadToken: string, file: File, onProgress?: (percent: number) => void, signal?: AbortSignal,
+): Promise<DropWithAsset> {
+  return uploadWithProgress(resource('drops/upload', uploadToken), 'PUT', file, dropWithAssetSchema, onProgress, signal)
+}
+
+function uploadWithProgress<T>(
+  path: string, method: 'POST' | 'PUT', file: File,
+  schema: { parse(data: unknown): T }, onProgress?: (percent: number) => void, signal?: AbortSignal,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted()
+    const xhr = new XMLHttpRequest()
+    const abort = () => xhr.abort()
+    const body = new FormData()
+    body.set('file', file)
+    xhr.open(method, path)
+    xhr.withCredentials = true
+    xhr.responseType = 'json'
+    xhr.upload.onprogress = event => {
+      if (event.lengthComputable && event.total > 0) {
+        onProgress?.(Math.min(100, Math.round(event.loaded / event.total * 100)))
+      }
+    }
+    xhr.onload = () => {
+      if (xhr.status === 401 && !signal?.aborted) notifyUnauthorized()
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(new HttpError(xhr.status, parseApiError(xhr.response)))
+        return
+      }
+      try {
+        const data = schema.parse(xhr.response)
+        onProgress?.(100)
+        resolve(data)
+      } catch (error) {
+        reject(error)
+      }
+    }
+    xhr.onerror = () => reject(new Error('上传连接失败'))
+    xhr.onabort = () => reject(signal?.reason ?? new DOMException('上传已取消', 'AbortError'))
+    xhr.onloadend = () => signal?.removeEventListener('abort', abort)
+    onProgress?.(0)
+    signal?.throwIfAborted()
+    signal?.addEventListener('abort', abort, { once: true })
+    try {
+      xhr.send(body)
+    } catch (error) {
+      signal?.removeEventListener('abort', abort)
+      reject(error)
+    }
+  })
 }
 
 export const api = {
@@ -123,10 +204,45 @@ export const api = {
       throw error
     }
   },
-  uploadAsset(file: File, signal?: AbortSignal): Promise<AssetUploadResponse> {
+  uploadAsset(file: File, signal?: AbortSignal, onProgress?: (percent: number) => void): Promise<AssetUploadResponse> {
+    if (onProgress) return uploadWithProgress('/api/assets', 'POST', file, assetUploadResponseSchema, onProgress, signal)
     const body = new FormData()
     body.set('file', file)
     return read('/api/assets', assetUploadResponseSchema, { method: 'POST', body, signal })
   },
+  asset: (id: string, signal?: AbortSignal): Promise<Asset> => read(resource('assets', id), assetSchema, { signal }),
+  assets(query: AssetListQuery = {}, signal?: AbortSignal): Promise<AssetListResponse> {
+    const { visibility, kind, limit, offset } = assetListQuerySchema.parse(query)
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+    if (visibility !== undefined) params.set('visibility', visibility)
+    if (kind !== undefined) params.set('kind', kind)
+    return read(`/api/assets?${params}`, assetListResponseSchema, { signal })
+  },
+  updateAsset: (id: string, body: UpdateAssetRequest): Promise<Asset> =>
+    read(resource('assets', id), assetSchema, json(updateAssetRequestSchema.parse(body), 'PATCH')),
+  deleteAsset: (id: string, force = false) =>
+    request(`${resource('assets', id)}${force ? '?force=1' : ''}`, { method: 'DELETE' }),
+  drops(query: DropListQuery = {}, signal?: AbortSignal): Promise<DropListResponse> {
+    const { after, limit, kind, pinned } = dropListQuerySchema.parse(query)
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (after !== undefined) params.set('after', String(after))
+    if (kind !== undefined) params.set('kind', kind)
+    if (pinned !== undefined) params.set('pinned', pinned ? '1' : '0')
+    return read(`/api/drops?${params}`, dropListResponseSchema, { signal })
+  },
+  initDrop: (body: DropInitRequest): Promise<DropInitResponse> =>
+    read('/api/drops/init', dropInitResponseSchema, json(dropInitRequestSchema.parse(body))),
+  uploadDropFile,
+  failDrop: (seq: number): Promise<DropWithAsset> =>
+    read(`/api/drops/${seq}/fail`, dropWithAssetSchema, { method: 'POST' }),
+  updateDrop: (seq: number, body: UpdateDropRequest): Promise<DropWithAsset> =>
+    read(`/api/drops/${seq}`, dropWithAssetSchema, json(updateDropRequestSchema.parse(body), 'PATCH')),
+  deleteDrop: (seq: number) => request(`/api/drops/${seq}`, { method: 'DELETE' }),
+  settings: (signal?: AbortSignal): Promise<AppSettings> => read('/api/settings', appSettingsSchema, { signal }),
+  updateSettings: (body: UpdateAppSettingsRequest): Promise<AppSettings> =>
+    read('/api/settings', appSettingsSchema, json(updateAppSettingsRequestSchema.parse(body), 'PATCH')),
+  backupStatus: (signal?: AbortSignal): Promise<BackupStatus> => read('/api/backup/status', backupStatusSchema, { signal }),
+  runBackup: (): Promise<BackupItem> => read('/api/backup/run', backupItemSchema, { method: 'POST' }),
+  backupDownloadUrl: () => '/api/backup/download',
   assetContentUrl,
 }

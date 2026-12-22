@@ -1,0 +1,54 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: 'Edgeless HTTPS URL (leave empty to use secret EDGELESS_APP_URL)'
+        required: false
+        type: string
+      img_domain:
+        description: 'Image host domain (leave empty to use secret EDGELESS_IMG_DOMAIN)'
+        required: false
+        type: string
+      version_name:
+        description: 'App version name (e.g. 1.0.0)'
+        required: false
+        default: '1.0.0'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install iOS wrapper dependencies
+        working-directory: mobile/ios
+        run: pnpm install --ignore-workspace --frozen-lockfile
+
+      - name: Build unsigned iOS IPA
+        working-directory: mobile/ios
+        env:
+          EDGELESS_APP_URL: ${{ inputs.app_url || secrets.EDGELESS_APP_URL }}
+          EDGELESS_IMG_DOMAIN: ${{ inputs.img_domain || secrets.EDGELESS_IMG_DOMAIN }}
+          EDGELESS_VERSION_CODE: ${{ github.run_number }}
+          EDGELESS_VERSION_NAME: ${{ inputs.version_name || '1.0.0' }}
+        run: pnpm run build:ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: edgeless-ios-unsigned
+          path: mobile/ios/out/*.ipa
+          if-no-files-found: error
+          retention-days: 14

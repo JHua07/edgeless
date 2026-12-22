@@ -639,3 +639,29 @@ it('runs online backup, retention and GC on the maintenance timer and serves dev
   expect(new URL(url).origin).toBe('http://' + host)
   expect((await publicGet(url)).statusCode).toBe(200)
 })
+
+it('accepts Bearer token text and file drops via /api/v1/drops for iOS Shortcuts and broadcasts live', async () => {
+  expect((await app.inject({
+    method: 'POST', url: '/api/v1/drops', headers: { host }, payload: { text: 'unauth' },
+  })).statusCode).toBe(401)
+  const tokenAuth = await bearer()
+  const socket = await connect(await listen() + '/ws/drops')
+  const firstEvent = event(socket)
+  const textRes = await app.inject({
+    method: 'POST', url: '/api/v1/drops',
+    headers: tokenAuth,
+    payload: { text: '来自 iOS 快捷指令的文本', deviceLabel: 'iPhone 快捷指令' },
+  })
+  expect(textRes.statusCode, textRes.body).toBe(201)
+  const textDrop = textRes.json()
+  expect(textDrop).toMatchObject({ kind: 'text', status: 'ready', textContent: '来自 iOS 快捷指令的文本', deviceLabel: 'iPhone 快捷指令' })
+  expect(await firstEvent).toMatchObject({ type: 'drop.upsert', drop: { seq: textDrop.seq } })
+
+  const secondEvent = event(socket)
+  const imageRes = await multipart(await png(), '/api/v1/drops', tokenAuth)
+  expect(imageRes.statusCode, imageRes.body).toBe(201)
+  const imageDrop = imageRes.json()
+  expect(imageDrop).toMatchObject({ kind: 'image', status: 'ready', asset: { visibility: 'private' } })
+  expect(await secondEvent).toMatchObject({ type: 'drop.upsert', drop: { seq: imageDrop.seq } })
+  socket.close()
+})

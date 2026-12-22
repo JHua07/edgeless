@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { win32 } from 'node:path'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { WebSocket } from '@fastify/websocket'
 import { and, asc, desc, eq, gt, isNull, max } from 'drizzle-orm'
@@ -9,7 +10,7 @@ import {
 } from '@edgeless/shared'
 import { assets, drops, assetRefs, dropsFts } from '../../db/schema.js'
 import { fail, notFound } from '../../errors.js'
-import { generateToken, requireSession } from '../auth/guards.js'
+import { generateToken, requireApiToken, requireSession } from '../auth/guards.js'
 import type { SessionSockets } from '../auth/sockets.js'
 import { admitUpload, ingestAssetBuffer, readFileField } from '../assets/ingest.js'
 import { sniff } from '../assets/process.js'
@@ -29,6 +30,10 @@ interface Ticket {
 
 type SeqRoute = { Params: { seq: string } }
 const seqParam = z.coerce.number().int().positive()
+const tokenDropTextSchema = z.object({
+  text: z.string().trim().min(1).max(200_000),
+  deviceLabel: z.string().trim().min(1).max(100).optional(),
+})
 const auth = { onRequest: requireSession }
 
 export function hydrateDrop({ drop, asset }: { drop: typeof drops.$inferSelect, asset: typeof assets.$inferSelect | null }): DropWithAsset {
@@ -224,6 +229,41 @@ export function registerDrops(app: FastifyInstance, sessions: SessionSockets) {
     } finally {
       if (uploads.delete(request)) markFailed(seq)
     }
+  })
+
+  app.post('/api/v1/drops', { onRequest: [requireApiToken, admitUpload], bodyLimit: 2 * 1024 * 1024 }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    const defaultLabel = request.apiToken!.name.slice(0, 100) || 'API 客户端'
+    if (request.isMultipart()) {
+      const file = await readFileField(request)
+      if (!file) return fail(reply, 400, 'INVALID_REQUEST', 'Expected a file field')
+      const originalName = win32.basename(file.filename).replace(/[\x00-\x1f\x7f]/g, ' ').trim() || 'file'
+      const asset = await ingestAssetBuffer(app, file.bytes, originalName, { defaultVisibility: 'private' })
+      if (!asset) return fail(reply, 400, 'INVALID_IMAGE', 'Invalid image data')
+      const kind = asset.mime.startsWith('image/') ? 'image' : 'file'
+      const drop = db.$client.transaction(() => {
+        const row = db.insert(drops).values({
+          clientId: randomUUID(), kind, createdAt: Date.now(), deviceLabel: defaultLabel,
+          status: 'ready', assetId: asset.id, textContent: null,
+          fileName: originalName, fileSize: asset.size, declaredSha256: asset.sha256,
+        }).returning().get()
+        return index(row.seq)
+      })()
+      upsert(drop)
+      prune()
+      return reply.code(201).send(drop)
+    }
+    const { text, deviceLabel } = tokenDropTextSchema.parse(request.body)
+    const drop = db.$client.transaction(() => {
+      const row = db.insert(drops).values({
+        clientId: randomUUID(), kind: 'text', createdAt: Date.now(), deviceLabel: deviceLabel ?? defaultLabel,
+        status: 'ready', assetId: null, textContent: text, fileName: null, fileSize: null,
+      }).returning().get()
+      return index(row.seq)
+    })()
+    upsert(drop)
+    prune()
+    return reply.code(201).send(drop)
   })
 
   app.post<SeqRoute>('/api/drops/:seq/fail', auth, async (request, reply) => {

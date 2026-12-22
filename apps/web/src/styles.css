@@ -200,7 +200,7 @@ button.nav-item[aria-current], .drawer-toggle[aria-expanded=true], .icon-button[
   min-height: 61px;
   align-items: center;
   gap: 13px;
-  padding: 8px 16px;
+  padding: max(8px, env(safe-area-inset-top)) 16px 8px;
   border-bottom: 1px solid var(--line);
   background: var(--surface-glass);
   backdrop-filter: blur(14px);

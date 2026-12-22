@@ -8,13 +8,17 @@ data/
 *.log
 *.tsbuildinfo
 *.sqlite*
-# Android Capacitor build artifacts, generated runtime config & signing keys
+# Android & iOS Capacitor build artifacts, generated runtime config & signing keys
 *.apk
 *.aab
+*.ipa
 *.jks
 *.keystore
 mobile/android/keystore/
 mobile/android/out/
+mobile/ios/ios/
+mobile/ios/out/
+mobile/ios/.xcode-build/
 mobile/android/android/local.properties
 mobile/android/android/.gradle/
 mobile/android/android/build/

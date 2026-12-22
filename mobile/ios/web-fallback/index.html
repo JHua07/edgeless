@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Edgeless</title>
+    <style>
+      :root { --bg: #F7F7F4; --surface: #FFFFFF; --ink: #26251E; --muted: #5A5852; --line: #E6E5E0; --accent: #0075DE; }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px;
+        background: var(--bg); color: var(--ink);
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      .card {
+        width: min(100%, 380px); background: var(--surface); border: 1px solid var(--line);
+        border-radius: 18px; padding: 28px 24px; box-shadow: 0 12px 30px -8px rgba(38, 37, 30, 0.12); text-align: center;
+      }
+      h1 { margin: 0 0 8px; font-size: 1.25rem; }
+      p { margin: 0 0 20px; font-size: 0.92rem; line-height: 1.55; color: var(--muted); }
+      code { font-family: ui-monospace, monospace; font-size: 0.84rem; padding: 2px 6px; border-radius: 6px; background: #F2F1EC; }
+      button {
+        border: 0; border-radius: 9px; padding: 11px 22px; background: var(--accent);
+        color: #fff; font: inherit; font-size: 0.95rem; font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <h1>Edgeless</h1>
+      <p>请在构建 IPA 时通过环境变量 <code>EDGELESS_APP_URL</code> 指定你的 Edgeless 服务地址。</p>
+      <button type="button" onclick="location.reload()">重新加载</button>
+    </main>
+  </body>
+</html>

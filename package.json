@@ -1,0 +1,16 @@
+{
+  "name": "edgeless",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.7.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "pnpm --filter @edgeless/shared build && pnpm -r --parallel dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm --filter @edgeless/shared build && pnpm -r typecheck",
+    "test": "pnpm --filter @edgeless/shared build && pnpm -r test"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.3"
+  }
+}

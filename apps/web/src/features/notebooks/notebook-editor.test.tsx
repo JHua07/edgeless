@@ -107,6 +107,20 @@ function openNotebook(width: number) {
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('shows paper previews for each notebook background in the grid and keeps compact entries preview-free', () => {
+  const backgrounds = ['plain', 'dots', 'grid', 'lines'] as const
+  const props = {
+    notebooks: backgrounds.map(canvasBackground => ({ ...notebook, id: canvasBackground, canvasBackground })),
+    folders: [],
+    emptyMessage: '暂无笔记本。',
+    onOpen: vi.fn(),
+    onRemove: vi.fn(),
+  }
+  const getPreviews = (tree: ReactNode) => elements(tree).filter(({ props }) => 'data-background' in props)
+  expect(getPreviews(NotebookList(props)).map(({ props }) => props['data-background'])).toEqual(backgrounds)
+  expect(getPreviews(NotebookList({ ...props, compact: true }))).toHaveLength(0)
+})
+
 it('opens a mobile notebook in reading mode with one compact row and no editing strip', () => {
   const { renderEditor } = openNotebook(375)
   const tree = renderEditor()

@@ -170,14 +170,16 @@ export function Gallery() {
           const Icon = fileIcon(asset.mime)
           const url = publicAssetUrl(asset, data.publicImageOrigin)
           const raw = url ? publicAssetUrl(asset, data.publicImageOrigin, 'raw') : null
+          const aspectRatio = asset.width && asset.height ? Math.min(1.65, Math.max(.85, asset.width / asset.height)) : undefined
           return <li className="gallery-card" key={asset.id}>
-            {image ? <button className="gallery-thumb" aria-label={`预览 ${asset.originalName}`} onClick={() => setPreview(asset)}>
+            {image ? <button className="gallery-thumb" style={{ aspectRatio }}
+              aria-label={`预览 ${asset.originalName}`} onClick={() => setPreview(asset)}>
               <img loading="lazy" src={api.assetContentUrl(asset.id, 'thumb')} alt={asset.originalName} />
             </button> : <div className="gallery-thumb"><Icon size={34} aria-hidden="true" /></div>}
             <div className="gallery-card-info">
               <div className="gallery-file-title">
                 <h2 title={asset.originalName}>{asset.originalName}</h2>
-                <span className={asset.visibility === 'public' ? 'badge active' : 'badge'}>{asset.visibility === 'public' ? '公开' : '私有'}</span>
+                <span className="badge gallery-visibility" data-visibility={asset.visibility}>{asset.visibility === 'public' ? '公开' : '私有'}</span>
               </div>
               <p className="muted">{asset.width !== null && asset.height !== null && `${asset.width} × ${asset.height} · `}{formatBytes(asset.size)}</p>
               <div className="item-actions">

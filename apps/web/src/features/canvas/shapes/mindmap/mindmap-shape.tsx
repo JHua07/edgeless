@@ -13,9 +13,11 @@ declare module 'tldraw' {
 
 export type MindmapShape = Extract<TLShape, { type: typeof EDGELESS_MINDMAP_SHAPE_TYPE }>
 
+const rootColor = '#005BAB'
+
 function nodeColor(shape: MindmapShape) {
-  if (shape.props.side === 'root') return '#254c80'
-  return /^#[\da-f]{6}$/i.test(shape.props.color) ? shape.props.color : '#4275c6'
+  if (shape.props.side === 'root') return rootColor
+  return /^#[\da-f]{6}$/i.test(shape.props.color) ? shape.props.color : '#0075DE'
 }
 
 export class EdgelessMindmapShapeUtil extends BaseBoxShapeUtil<MindmapShape> {
@@ -26,7 +28,7 @@ export class EdgelessMindmapShapeUtil extends BaseBoxShapeUtil<MindmapShape> {
   } satisfies { [K in keyof EdgelessMindmapShapeProps]: T.Validator<EdgelessMindmapShapeProps[K]> }
 
   getDefaultProps(): EdgelessMindmapShapeProps {
-    return { ...mindmapSize, text: '中心主题', treeId: '', parentId: null, side: 'root', collapsed: false, order: 0, color: '#254c80' }
+    return { ...mindmapSize, text: '中心主题', treeId: '', parentId: null, side: 'root', collapsed: false, order: 0, color: rootColor }
   }
 
   override canEdit() { return true }

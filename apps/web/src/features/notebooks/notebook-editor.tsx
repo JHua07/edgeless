@@ -173,7 +173,9 @@ export function NotebookEditor({
           {modeToggle}
           {showCommands && <div ref={setTransferTarget} />}
           <label className="canvas-background-picker">
-            <BackgroundIcon size={15} aria-hidden="true" />背景
+            <span className="paper-preview background-swatch" data-background={background} aria-hidden="true">
+              <BackgroundIcon size={14} />
+            </span>背景
             <select value={background} disabled={saveBackground.isPending} onChange={event => {
               saveBackground.mutate(event.currentTarget.value as CanvasBackground)
             }}>
@@ -210,10 +212,10 @@ export function NotebookEditor({
             <div className="sync-status" data-status={syncStatus} role="status">{syncMessage}</div>
             <section className="notebook-menu-section">
               <h3 className="notebook-menu-heading">画布背景</h3>
-              <div className="notebook-menu-grid">
-                {backgroundOptions.map(([value, { label, icon: Icon }]) => <button key={value} type="button" className="button"
+              <div className="notebook-menu-grid notebook-background-grid">
+                {backgroundOptions.map(([value, { label }]) => <button key={value} type="button" className="button"
                   aria-pressed={background === value} disabled={saveBackground.isPending} onClick={() => saveBackground.mutate(value)}>
-                  <Icon size={15} aria-hidden="true" />{label}
+                  <span className="paper-preview background-swatch" data-background={value} aria-hidden="true" />{label}
                 </button>)}
               </div>
             </section>

@@ -32,14 +32,14 @@ function CanvasPattern({ mode }: { mode: Exclude<CanvasBackground, 'plain'> }) {
     <svg className="notebook-canvas-background" aria-hidden="true">
       <defs>
         <pattern id={id} width={step} height={step} patternUnits="userSpaceOnUse" patternTransform={translate(step)}>
-          {mode === 'dots' && <circle cx={half} cy={half} r={1} fill="#c7d0da" />}
-          {mode === 'lines' && <path d={`M0 ${half}H${step}`} stroke="#e3e9f0" shapeRendering="crispEdges" />}
-          {mode === 'grid' && <path d={`M0 ${half}H${step}M${half} 0V${step}`} stroke="#edf1f5" shapeRendering="crispEdges" />}
+          {mode === 'dots' && <circle cx={half} cy={half} r={1} fill="var(--line-strong)" />}
+          {mode === 'lines' && <path d={`M0 ${half}H${step}`} stroke="var(--line)" shapeRendering="crispEdges" />}
+          {mode === 'grid' && <path d={`M0 ${half}H${step}M${half} 0V${step}`} stroke="var(--line-soft)" shapeRendering="crispEdges" />}
         </pattern>
         {mode === 'grid' && (
           <pattern id={majorId} width={majorStep} height={majorStep} patternUnits="userSpaceOnUse"
             patternTransform={translate(majorStep)}>
-            <path d={`M0 ${half}H${majorStep}M${half} 0V${majorStep}`} stroke="#dbe2ea" shapeRendering="crispEdges" />
+            <path d={`M0 ${half}H${majorStep}M${half} 0V${majorStep}`} stroke="var(--line)" shapeRendering="crispEdges" />
           </pattern>
         )}
       </defs>

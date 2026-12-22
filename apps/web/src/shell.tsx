@@ -72,6 +72,7 @@ function Workspace({ session, onSignOut }: ShellProps) {
   const [notebookId, setNotebookId] = useState<string | null>(null)
   const [insertOnCanvas, setInsertOnCanvas] = useState<InsertCanvasDrop | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
+  const [mainScrolled, setMainScrolled] = useState(false)
   const [focusDrop, setFocusDrop] = useState<FocusedDrop | null>(null)
   const searchReturn = useRef<HTMLElement>(null)
   const canvasEditing = useRef<(() => boolean) | null>(null)
@@ -237,7 +238,7 @@ function Workspace({ session, onSignOut }: ShellProps) {
         </aside>
       )}
       <div className="workspace-content">
-        {!editorId && <header className="topbar">
+        {!editorId && <header className="topbar" data-scrolled={mainScrolled || undefined}>
           {sidebarToggle}
           <h1>{title}{showNotebooks && filters.tag && <span className="badge active">#{filters.tag}</span>}</h1>
           {searchButton}
@@ -246,7 +247,8 @@ function Workspace({ session, onSignOut }: ShellProps) {
           </button> : drawerToggle}
         </header>}
         <div className="workspace-body">
-          <main ref={mainPane} tabIndex={-1} className={`main-pane ${editorId ? 'editor-pane' : showNotebooks ? 'notebooks-pane'
+          <main ref={mainPane} tabIndex={-1} onScroll={event => setMainScrolled(event.currentTarget.scrollTop > 0)}
+            className={`main-pane ${editorId ? 'editor-pane' : showNotebooks ? 'notebooks-pane'
             : view === 'settings' ? 'settings-pane' : ''}`}>
             {editorId && <NotebookEditor key={editorId} id={editorId} folders={folders} mobile={mobile} leading={sidebarToggle}
               trailing={!mobile && <>{searchButton}{drawerToggle}</>}
@@ -286,7 +288,7 @@ function Workspace({ session, onSignOut }: ShellProps) {
           <nav className="tab-bar" aria-label="工作区">
             {mobileTabs.map(({ view: tab, label, icon: Icon }) => (
               <button key={tab} aria-current={view === tab ? 'page' : undefined} onClick={() => selectView(tab)}>
-                <Icon size={21} aria-hidden="true" />{label}
+                <Icon size={19} aria-hidden="true" />{label}
               </button>
             ))}
           </nav>

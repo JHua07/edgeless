@@ -30,7 +30,8 @@ export function Login({ onLogin, sessionExpired }: { onLogin: (session: SessionI
       <section className="login-card" aria-labelledby="login-title">
         <div className="brand-icon"><Layers2 size={23} aria-hidden="true" /></div>
         <h1 id="login-title">登录 Edgeless</h1>
-        {sessionExpired && <p role="alert">登录已失效，请重新登录。</p>}
+        <p className="login-subtitle">无限画布笔记 · 跨设备中转 · 私有图床</p>
+        {sessionExpired && <p className="login-notice error" role="alert">登录已失效，请重新登录。</p>}
         <form className="form-stack" onSubmit={submit}>
           <label>密码
             <input type="password" autoComplete="current-password" required maxLength={1024}

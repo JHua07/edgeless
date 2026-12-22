@@ -294,7 +294,10 @@ function DropCard({ drop, progress, origin, onCopy, onPreview, onPublic, onPin, 
       </>}
       {drop.status === 'uploading' && <div className="drop-progress">
         <span>上传中{progress === undefined ? '…' : ` ${progress}%`}</span>
-        <progress max={100} value={progress} aria-label="上传进度" />
+        <progress className="sr-only" max={100} value={progress} aria-label="上传进度" />
+        <span className="drop-progress-track" aria-hidden="true">
+          <span data-indeterminate={progress === undefined} style={progress === undefined ? undefined : { width: `${progress}%` }} />
+        </span>
       </div>}
       {drop.status === 'failed' && <p className="error">上传失败</p>}
       {drop.status === 'ready' && <span className="sr-only">已就绪</span>}

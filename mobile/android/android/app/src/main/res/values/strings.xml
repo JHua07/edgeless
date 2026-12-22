@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Edgeless</string>
+    <string name="title_activity_main">Edgeless</string>
+    <string name="package_name">app.edgeless.notes</string>
+    <string name="custom_url_scheme">edgeless</string>
+    <string name="share_to_transfer_station">发送到 Edgeless 中转站</string>
+</resources>

@@ -1,0 +1,18 @@
+{
+  "name": "@edgeless/android",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync": "cap sync android",
+    "build:debug": "cap sync android && node scripts/gradle.mjs assembleDebug",
+    "build:release": "cap sync android && node scripts/gradle.mjs assembleRelease"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.7.1",
+    "@capacitor/core": "8.7.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.7.1"
+  }
+}

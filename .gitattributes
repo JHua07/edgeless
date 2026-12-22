@@ -9,3 +9,5 @@ Caddyfile* text eol=lf
 *.tsx text eol=lf
 *.json text eol=lf
 *.md text eol=lf
+
+mobile/android/android/gradlew text eol=lf

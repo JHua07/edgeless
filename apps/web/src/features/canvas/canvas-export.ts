@@ -27,14 +27,29 @@ export async function exportCanvas(editor: Editor, title: string, format: Canvas
 }
 
 export function downloadCanvasFile(blob: Blob, title: string, extension: string, suffix = '') {
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
   const stem = title.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
   const reserved = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]) *(?:\.|$)/i.test(stem)
   const safeStem = Array.from(reserved ? '_' + stem : stem)
     .slice(0, 99 - extension.length - suffix.length).join('').replace(/[. ]+$/g, '')
-  anchor.download = `${safeStem || '笔记本'}${suffix}.${extension}`
+  const fileName = `${safeStem || '笔记本'}${suffix}.${extension}`
+
+  const saveNative = window.EdgelessAndroid?.saveBase64File
+  if (saveNative) {
+    void blob.arrayBuffer().then(buffer => {
+      const bytes = new Uint8Array(buffer)
+      let binary = ''
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
+      }
+      saveNative(fileName, blob.type || 'application/octet-stream', btoa(binary))
+    })
+    return
+  }
+
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = fileName
   document.body.append(anchor)
   try {
     anchor.click()

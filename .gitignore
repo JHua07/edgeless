@@ -8,3 +8,19 @@ data/
 *.log
 *.tsbuildinfo
 *.sqlite*
+# Android Capacitor build artifacts, generated runtime config & signing keys
+*.apk
+*.aab
+*.jks
+*.keystore
+mobile/android/keystore/
+mobile/android/out/
+mobile/android/android/local.properties
+mobile/android/android/.gradle/
+mobile/android/android/build/
+mobile/android/android/app/build/
+mobile/android/android/capacitor-cordova-android-plugins/
+mobile/android/android/app/src/main/assets/public/
+mobile/android/android/app/src/main/assets/capacitor.config.json
+mobile/android/android/app/src/main/assets/capacitor.plugins.json
+mobile/android/android/app/src/main/res/xml/config.xml

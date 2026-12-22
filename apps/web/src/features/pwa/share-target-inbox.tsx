@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { formatBytes } from '../../lib/files'
 import { WorkspaceDialog } from '../notebooks/workspace-dialog'
 import {
-  clearPendingShareMarker, discardShare, hasPendingShare, isShareItemPending, loadPendingShares, removeShareItem, sendShareItem,
+  clearPendingShareMarker, discardShare, hasPendingShare, ingestNativeAndroidShares, isShareItemPending, loadPendingShares, removeShareItem, sendShareItem,
 } from './share-target'
 import type { PendingShare, ShareItem } from './share-target'
 
@@ -20,14 +20,23 @@ export function ShareTargetInbox({ onDropSent }: { onDropSent: (drop: DropWithAs
   useEffect(() => () => sending.current?.abort(), [])
 
   useEffect(() => {
-    if (!('indexedDB' in window) && !hasPendingShare()) return
+    const onNativeShare = () => setAttempt(value => value + 1)
+    window.addEventListener('edgeless-native-share', onNativeShare)
+    return () => window.removeEventListener('edgeless-native-share', onNativeShare)
+  }, [])
+
+  useEffect(() => {
+    const hasNativeBridge = Boolean(window.EdgelessAndroid?.consumePendingShares)
+    if (!('indexedDB' in window) && !hasPendingShare() && !hasNativeBridge) return
     let active = true
-    void loadPendingShares().then(pending => {
-      if (!active) return
-      setShares(pending)
-      setOpen(pending.length > 0 || hasPendingShare())
-      setLoadingError(false)
-    }, () => { if (active) setLoadingError(true) })
+    void ingestNativeAndroidShares()
+      .then(ingested => loadPendingShares().then(pending => ({ ingested, pending })))
+      .then(({ ingested, pending }) => {
+        if (!active) return
+        setShares(pending)
+        setOpen(pending.length > 0 || ingested > 0 || hasPendingShare())
+        setLoadingError(false)
+      }, () => { if (active) setLoadingError(true) })
     return () => { active = false }
   }, [attempt])
 

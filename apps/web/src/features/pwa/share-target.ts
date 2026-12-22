@@ -5,6 +5,19 @@ export type ShareItem = { clientId: string } & ({ kind: 'text'; text: string } |
 type StoredShare = { id: string; createdAt: number; items: ShareItem[]; rejectedFiles: string[]; skippedFiles: number }
 export type PendingShare = StoredShare & { key: IDBValidKey }
 type LegacyShare = { title: string; text: string; url: string; files: File[] }
+type NativeShareFile = { id: string; name: string; mime: string; size: number }
+type NativeSharePayload = { id: string; text?: string; files?: NativeShareFile[]; rejectedFiles?: string[]; skippedFiles?: number }
+export type EdgelessAndroidBridge = {
+  consumePendingShares?: () => string
+  readSharedFileBase64?: (fileId: string) => string
+  discardSharedFile?: (fileId: string) => void
+  saveBase64File?: (fileName: string, mimeType: string, base64Data: string) => boolean
+}
+declare global {
+  interface Window {
+    EdgelessAndroid?: EdgelessAndroidBridge
+  }
+}
 const shareDatabase = 'edgeless-share-target'
 const pendingShares = 'pending'
 
@@ -90,6 +103,53 @@ export function removeShareItem(share: PendingShare, clientId: string) {
 
 export function hasPendingShare() {
   return new URL(window.location.href).searchParams.get('shared') === '1'
+}
+
+function decodeBase64(base64: string) {
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return bytes
+}
+
+export async function ingestNativeAndroidShares() {
+  const bridge = window.EdgelessAndroid
+  if (!bridge?.consumePendingShares) return 0
+  const raw = bridge.consumePendingShares()
+  if (!raw) return 0
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return 0
+  }
+  if (!Array.isArray(parsed) || !parsed.length) return 0
+
+  let added = 0
+  for (const entry of parsed as NativeSharePayload[]) {
+    const id = typeof entry?.id === 'string' && entry.id ? entry.id : crypto.randomUUID()
+    const items: ShareItem[] = []
+    if (typeof entry?.text === 'string' && entry.text.trim()) {
+      items.push({ kind: 'text', text: entry.text.trim(), clientId: `${id}:text` })
+    }
+    const rejectedFiles = Array.isArray(entry?.rejectedFiles) ? entry.rejectedFiles.filter(name => typeof name === 'string') : []
+    const skippedFiles = typeof entry?.skippedFiles === 'number' && entry.skippedFiles > 0 ? entry.skippedFiles : 0
+    if (Array.isArray(entry?.files) && bridge.readSharedFileBase64) {
+      entry.files.forEach((meta, index) => {
+        const base64 = bridge.readSharedFileBase64?.(meta.id)
+        if (!base64) return
+        const file = new File([decodeBase64(base64)], meta.name || `shared-${index + 1}`, {
+          type: meta.mime || 'application/octet-stream',
+        })
+        items.push({ kind: 'file', file, clientId: `${id}:file:${index}` })
+      })
+    }
+    if (!items.length && !rejectedFiles.length && !skippedFiles) continue
+    const stored: StoredShare = { id, createdAt: Date.now(), items, rejectedFiles, skippedFiles }
+    await withShareStore<void>('readwrite', store => { store.add(stored) })
+    added++
+  }
+  return added
 }
 
 export function clearPendingShareMarker() {

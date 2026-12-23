@@ -2,6 +2,7 @@ package app.edgeless.notes;
 
 import android.app.DownloadManager;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -26,24 +27,38 @@ import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.CapConfig;
 import com.getcapacitor.WebViewListener;
 
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.URL;
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
 
 public class MainActivity extends BridgeActivity {
     private static final String TAG = "EdgelessNative";
     private static final String EXTRA_HANDLED = "app.edgeless.notes.SHARE_HANDLED";
+    private static final String ACTION_CONFIGURE_SERVER = "app.edgeless.notes.CONFIGURE_SERVER";
+    private static final String PREFS_NAME = "edgeless_prefs";
+    private static final String PREF_SERVER_ORIGIN = "server_origin";
+    private static final String PREF_IMG_DOMAIN = "img_domain";
+    private static final String LOCAL_SETUP_ORIGIN = "https://localhost";
     private static final String BRIDGE_NAME = "edgelessNative";
     private static final int BACK_TIMEOUT_MS = 180;
     private static final int MAX_REQUEST_CHARS = 1_410_000;
+    private static final Pattern HOST_PATTERN = Pattern.compile("^[a-z0-9-]+(?:\\.[a-z0-9-]+)*$");
 
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -54,6 +69,8 @@ public class MainActivity extends BridgeActivity {
     private boolean listenerAttached;
     private OnBackPressedCallback backCallback;
     private String pendingBackId;
+    private String activeOrigin = "";
+    private boolean setupMode;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -66,9 +83,67 @@ public class MainActivity extends BridgeActivity {
                 Log.w(TAG, "Could not load and prune the share ledger.");
             }
         });
+        setupMode = isConfigureIntent(getIntent()) && BuildConfig.APP_ORIGIN.isEmpty();
+        configureRuntimeServer();
         super.onCreate(savedInstanceState);
         configureSystemBars();
         configureBackNavigation();
+    }
+
+    private boolean isConfigureIntent(Intent intent) {
+        return intent != null && ACTION_CONFIGURE_SERVER.equals(intent.getAction());
+    }
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+    }
+
+    private String savedServerOrigin() {
+        if (!BuildConfig.APP_ORIGIN.isEmpty()) return BuildConfig.APP_ORIGIN;
+        String stored = prefs().getString(PREF_SERVER_ORIGIN, "");
+        return normalizeOrigin(stored, BuildConfig.DEBUG);
+    }
+
+    private String savedImgDomain() {
+        String stored = prefs().getString(PREF_IMG_DOMAIN, "");
+        return normalizeHost(stored);
+    }
+
+    private void configureRuntimeServer() {
+        activeOrigin = setupMode ? "" : savedServerOrigin();
+        if (activeOrigin.isEmpty() || !BuildConfig.APP_ORIGIN.isEmpty()) {
+            this.config = null;
+            return;
+        }
+        try {
+            Uri parsed = Uri.parse(activeOrigin);
+            String host = parsed.getHost();
+            LinkedHashSet<String> allow = new LinkedHashSet<>();
+            if (host != null && !host.isEmpty()) allow.add(host);
+            String imgHost = savedImgDomain();
+            if (!imgHost.isEmpty()) allow.add(imgHost);
+
+            JSONObject plugins = new JSONObject();
+            JSONObject systemBars = new JSONObject();
+            systemBars.put("insetsHandling", "disable");
+            systemBars.put("style", "LIGHT");
+            plugins.put("SystemBars", systemBars);
+
+            this.config = new CapConfig.Builder(this)
+                    .setServerUrl(activeOrigin)
+                    .setAllowNavigation(allow.toArray(new String[0]))
+                    .setErrorPath("offline.html")
+                    .setBackgroundColor("#F7F7F4")
+                    .setAllowMixedContent(false)
+                    .setCaptureInput(true)
+                    .setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+                    .setPluginsConfiguration(plugins)
+                    .create();
+        } catch (Exception e) {
+            Log.w(TAG, "Could not apply saved server config, falling back to setup screen.");
+            activeOrigin = "";
+            this.config = null;
+        }
     }
 
     @Override
@@ -76,10 +151,11 @@ public class MainActivity extends BridgeActivity {
         // Register before Capacitor starts the first navigation so the initial document gets the object.
         WebView webView = findViewById(com.getcapacitor.android.R.id.webview);
         if (webView != null) {
-            if (!BuildConfig.APP_ORIGIN.isEmpty()
-                    && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-                WebViewCompat.addWebMessageListener(
-                        webView, BRIDGE_NAME, Collections.singleton(BuildConfig.APP_ORIGIN), this::onPostMessage);
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                Set<String> allowedOrigins = new HashSet<>();
+                allowedOrigins.add(LOCAL_SETUP_ORIGIN);
+                if (!activeOrigin.isEmpty()) allowedOrigins.add(activeOrigin);
+                WebViewCompat.addWebMessageListener(webView, BRIDGE_NAME, allowedOrigins, this::onPostMessage);
                 listenerAttached = true;
                 bridgeBuilder.addWebViewListener(new WebViewListener() {
                     @Override
@@ -96,7 +172,14 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onNewIntent(Intent intent) {
-        if (intent == null || intent.getBooleanExtra(EXTRA_HANDLED, false)) return;
+        if (intent == null) return;
+        if (isConfigureIntent(intent) && BuildConfig.APP_ORIGIN.isEmpty()) {
+            super.onNewIntent(intent);
+            setIntent(intent);
+            restartIntoApp(true);
+            return;
+        }
+        if (intent.getBooleanExtra(EXTRA_HANDLED, false)) return;
         super.onNewIntent(intent);
         setIntent(intent);
         String action = intent.getAction();
@@ -147,7 +230,11 @@ public class MainActivity extends BridgeActivity {
 
     private void onPostMessage(WebView view, WebMessageCompat message, Uri sourceOrigin,
             boolean isMainFrame, JavaScriptReplyProxy replyProxy) {
-        if (!isMainFrame || !BuildConfig.APP_ORIGIN.equals(sourceOrigin.toString()) || destroyed) return;
+        if (!isMainFrame || destroyed) return;
+        String origin = sourceOrigin.toString();
+        boolean fromLocalSetup = LOCAL_SETUP_ORIGIN.equals(origin);
+        boolean fromAppOrigin = !activeOrigin.isEmpty() && activeOrigin.equals(origin);
+        if (!fromLocalSetup && !fromAppOrigin) return;
         if (message.getType() != WebMessageCompat.TYPE_STRING) return;
         String json = message.getData();
         if (json == null || json.length() > MAX_REQUEST_CHARS) return;
@@ -162,7 +249,6 @@ public class MainActivity extends BridgeActivity {
             return;
         }
 
-        activeReplyProxy = replyProxy;
         String action;
         try {
             action = requiredString(request, "action");
@@ -170,6 +256,24 @@ public class MainActivity extends BridgeActivity {
             reply(replyProxy, reqId, null, e.getMessage());
             return;
         }
+
+        if (fromLocalSetup) {
+            ioExecutor.execute(() -> {
+                if (destroyed) return;
+                try {
+                    JSONObject data = handleSetupRequest(action, request);
+                    mainHandler.post(() -> reply(replyProxy, reqId, data, null));
+                } catch (IllegalArgumentException e) {
+                    mainHandler.post(() -> reply(replyProxy, reqId, null, e.getMessage()));
+                } catch (Exception e) {
+                    Log.w(TAG, "Setup bridge operation failed.");
+                    mainHandler.post(() -> reply(replyProxy, reqId, null, "服务器配置保存失败，请重试。"));
+                }
+            });
+            return;
+        }
+
+        activeReplyProxy = replyProxy;
         if ("backHandled".equals(action)) {
             Object handled = request.opt("handled");
             if (!(handled instanceof Boolean) || !reqId.equals(pendingBackId)) {
@@ -194,6 +298,127 @@ public class MainActivity extends BridgeActivity {
                 mainHandler.post(() -> reply(replyProxy, reqId, null, "Native file operation failed."));
             }
         });
+    }
+
+    private JSONObject handleSetupRequest(String action, JSONObject request) throws Exception {
+        switch (action) {
+            case "getServerConfig":
+                return new JSONObject()
+                        .put("serverUrl", savedServerOrigin())
+                        .put("imgDomain", savedImgDomain())
+                        .put("pinned", !BuildConfig.APP_ORIGIN.isEmpty())
+                        .put("debug", BuildConfig.DEBUG);
+            case "setServerConfig": {
+                if (!BuildConfig.APP_ORIGIN.isEmpty()) {
+                    throw new IllegalArgumentException("此安装包已锁定服务器地址，无法修改。");
+                }
+                String rawUrl = requiredString(request, "serverUrl");
+                String normalized = normalizeOrigin(rawUrl, BuildConfig.DEBUG);
+                if (normalized.isEmpty()) {
+                    throw new IllegalArgumentException(BuildConfig.DEBUG
+                            ? "请输入有效的 http:// 或 https:// 服务器地址。"
+                            : "请输入有效的 HTTPS 服务器地址（例如 https://note.example.com）。");
+                }
+                String rawImg = request.optString("imgDomain", "").trim();
+                String normalizedImg = rawImg.isEmpty() ? "" : normalizeHost(rawImg);
+                if (!rawImg.isEmpty() && normalizedImg.isEmpty()) {
+                    throw new IllegalArgumentException("图床域名格式不正确（仅填写域名主机名，例如 img.example.com）。");
+                }
+                boolean verify = request.optBoolean("verify", true);
+                if (verify) {
+                    probeServerHealth(normalized);
+                }
+                prefs().edit()
+                        .putString(PREF_SERVER_ORIGIN, normalized)
+                        .putString(PREF_IMG_DOMAIN, normalizedImg)
+                        .apply();
+                mainHandler.postDelayed(() -> restartIntoApp(false), 120);
+                return new JSONObject().put("serverUrl", normalized).put("imgDomain", normalizedImg);
+            }
+            case "openServerSetup":
+                if (!BuildConfig.APP_ORIGIN.isEmpty()) {
+                    throw new IllegalArgumentException("此安装包已锁定服务器地址。");
+                }
+                mainHandler.postDelayed(() -> restartIntoApp(true), 80);
+                return new JSONObject();
+            case "clearServerConfig":
+                if (!BuildConfig.APP_ORIGIN.isEmpty()) {
+                    throw new IllegalArgumentException("此安装包已锁定服务器地址。");
+                }
+                prefs().edit().remove(PREF_SERVER_ORIGIN).remove(PREF_IMG_DOMAIN).apply();
+                mainHandler.postDelayed(() -> restartIntoApp(true), 80);
+                return new JSONObject();
+            default:
+                throw new IllegalArgumentException("Unknown setup action.");
+        }
+    }
+
+    private void probeServerHealth(String origin) {
+        HttpURLConnection connection = null;
+        try {
+            URL url = new URL(origin + "/healthz");
+            connection = (HttpURLConnection) url.openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(6000);
+            connection.setReadTimeout(6000);
+            connection.setInstanceFollowRedirects(false);
+            int code = connection.getResponseCode();
+            if (code != 200) {
+                throw new IllegalArgumentException("服务器连通性检测失败（HTTP " + code + "），请确认地址正确。");
+            }
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("无法连接到 " + origin + "，请检查网络、HTTPS 证书或服务器状态。");
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private void restartIntoApp(boolean openSetup) {
+        if (destroyed) return;
+        Intent next = new Intent(this, MainActivity.class);
+        if (openSetup) next.setAction(ACTION_CONFIGURE_SERVER);
+        next.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(next);
+        finish();
+    }
+
+    private static String normalizeOrigin(String raw, boolean allowHttp) {
+        if (raw == null) return "";
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) return "";
+        if (!trimmed.contains("://")) trimmed = "https://" + trimmed;
+        for (int i = 0; i < trimmed.length(); i++) {
+            char c = trimmed.charAt(i);
+            if (c <= 0x20 || c == '\\' || c == '@' || c == '?' || c == '#') return "";
+        }
+        try {
+            URI uri = URI.create(trimmed);
+            String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+            if (!"https".equals(scheme) && !(allowHttp && "http".equals(scheme))) return "";
+            if (uri.getRawUserInfo() != null) return "";
+            String host = uri.getHost();
+            if (host == null || host.isEmpty()) return "";
+            int port = uri.getPort();
+            boolean defaultPort = ("https".equals(scheme) && port == 443) || ("http".equals(scheme) && port == 80);
+            return port > 0 && !defaultPort
+                    ? scheme + "://" + host.toLowerCase(Locale.ROOT) + ":" + port
+                    : scheme + "://" + host.toLowerCase(Locale.ROOT);
+        } catch (IllegalArgumentException e) {
+            return "";
+        }
+    }
+
+    private static String normalizeHost(String raw) {
+        if (raw == null) return "";
+        String value = raw.trim().toLowerCase(Locale.ROOT);
+        if (value.isEmpty()) return "";
+        if (value.startsWith("https://")) value = value.substring(8);
+        else if (value.startsWith("http://")) value = value.substring(7);
+        int slash = value.indexOf('/');
+        if (slash >= 0) value = value.substring(0, slash);
+        return HOST_PATTERN.matcher(value).matches() ? value : "";
     }
 
     private JSONObject handleRequest(String action, JSONObject request) throws Exception {
@@ -223,6 +448,12 @@ public class MainActivity extends BridgeActivity {
                 if (!exports.abort(requiredString(request, "exportId"))) {
                     throw new IllegalArgumentException("Could not remove the incomplete export.");
                 }
+                return new JSONObject();
+            case "openServerSetup":
+                if (!BuildConfig.APP_ORIGIN.isEmpty()) {
+                    throw new IllegalArgumentException("此安装包已锁定服务器地址。");
+                }
+                mainHandler.postDelayed(() -> restartIntoApp(true), 80);
                 return new JSONObject();
             default:
                 throw new IllegalArgumentException("Unknown native action.");
@@ -337,7 +568,7 @@ public class MainActivity extends BridgeActivity {
         try {
             DownloadManager.Request request = new DownloadManager.Request(uri);
             String fileName = ExportSessions.safeName(URLUtil.guessFileName(url, disposition, mimeType));
-            if (BuildConfig.APP_ORIGIN.equals(uri.getScheme() + "://" + uri.getEncodedAuthority())) {
+            if (!activeOrigin.isEmpty() && activeOrigin.equals(uri.getScheme() + "://" + uri.getEncodedAuthority())) {
                 String cookies = CookieManager.getInstance().getCookie(url);
                 if (cookies != null && !cookies.isEmpty()) request.addRequestHeader("Cookie", cookies);
             }

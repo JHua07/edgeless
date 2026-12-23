@@ -5,4 +5,6 @@
     <string name="package_name">app.edgeless.notes</string>
     <string name="custom_url_scheme">edgeless</string>
     <string name="share_to_transfer_station">发送到 Edgeless 中转站</string>
+    <string name="shortcut_switch_server_short">切换服务器</string>
+    <string name="shortcut_switch_server_long">更改 Edgeless 服务器地址</string>
 </resources>

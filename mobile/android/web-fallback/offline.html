@@ -35,27 +35,87 @@
         box-shadow: 0 12px 30px -8px rgba(38, 37, 30, 0.12);
         text-align: center;
       }
+      .badge {
+        width: 44px;
+        height: 44px;
+        margin: 0 auto 14px;
+        border-radius: 12px;
+        background: #FAF9F5;
+        border: 1px solid var(--line);
+        display: grid;
+        place-items: center;
+      }
       h1 { margin: 0 0 8px; font-size: 1.18rem; letter-spacing: -0.02em; }
-      p { margin: 0 0 20px; font-size: 0.92rem; line-height: 1.55; color: var(--muted); }
+      p { margin: 0 0 20px; font-size: 0.9rem; line-height: 1.55; color: var(--muted); }
+      .actions { display: grid; gap: 10px; }
       button {
-        border: 0;
-        border-radius: 9px;
+        width: 100%;
+        min-height: 44px;
+        border: 1px solid transparent;
+        border-radius: 10px;
         padding: 11px 22px;
-        background: var(--accent);
-        color: #fff;
         font: inherit;
-        font-size: 0.95rem;
+        font-size: 0.94rem;
         font-weight: 600;
         cursor: pointer;
       }
-      button:active { background: var(--accent-hover); transform: scale(0.98); }
+      button.primary { background: var(--accent); color: #fff; }
+      button.primary:active { background: var(--accent-hover); transform: scale(0.985); }
+      button.secondary { background: var(--bg); border-color: var(--line); color: var(--ink); display: none; }
+      button.secondary.visible { display: block; }
     </style>
   </head>
   <body>
     <main class="card">
+      <div class="badge" aria-hidden="true">
+        <svg width="28" height="28" viewBox="0 0 100 100" fill="none">
+          <path d="M50 50C38 30 19 30 19 50C19 70 38 70 50 50C62 30 81 30 81 50C81 70 62 70 50 50Z"
+            stroke="#0075DE" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </div>
       <h1>暂时无法连接到服务器</h1>
-      <p>请检查手机网络连接或服务器状态后重试。</p>
-      <button type="button" onclick="window.history.length > 1 ? window.history.back() : location.reload()">重试连接</button>
+      <p id="server-hint">请检查手机网络连接或服务器状态后重试。</p>
+      <div class="actions">
+        <button class="primary" type="button" onclick="window.history.length > 1 ? window.history.back() : location.reload()">重试连接</button>
+        <button id="switch-btn" class="secondary" type="button">更换服务器地址</button>
+      </div>
     </main>
+    <script>
+      (function () {
+        const pending = new Map();
+        function callNative(action, payload) {
+          return new Promise((resolve, reject) => {
+            if (!window.edgelessNative || typeof window.edgelessNative.postMessage !== 'function') {
+              reject(new Error('unavailable'));
+              return;
+            }
+            const reqId = 'off-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+            pending.set(reqId, { resolve, reject });
+            window.edgelessNative.postMessage(JSON.stringify(Object.assign({ reqId, action }, payload || {})));
+          });
+        }
+        if (window.edgelessNative) {
+          window.edgelessNative.onmessage = function (event) {
+            try {
+              const msg = JSON.parse(event.data);
+              const entry = pending.get(msg.reqId);
+              if (!entry) return;
+              pending.delete(msg.reqId);
+              if (msg.ok) entry.resolve(msg.data || {});
+              else entry.reject(new Error(msg.error || 'failed'));
+            } catch (_) {}
+          };
+        }
+        const switchBtn = document.getElementById('switch-btn');
+        const hint = document.getElementById('server-hint');
+        callNative('getServerConfig').then(function (cfg) {
+          if (cfg.serverUrl) hint.textContent = '无法连接到 ' + cfg.serverUrl + '，请检查网络或服务器状态后重试。';
+          if (!cfg.pinned) switchBtn.classList.add('visible');
+        }).catch(function () {});
+        switchBtn.addEventListener('click', function () {
+          void callNative('openServerSetup').catch(function () {});
+        });
+      })();
+    </script>
   </body>
 </html>

@@ -3,16 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Edgeless</title>
+    <title>连接 Edgeless 服务器</title>
     <style>
       :root {
         --bg: #F7F7F4;
+        --bg-subtle: #F2F1EC;
         --surface: #FFFFFF;
         --ink: #26251E;
         --muted: #5A5852;
         --line: #E6E5E0;
         --accent: #0075DE;
         --accent-hover: #005BAB;
+        --accent-ring: rgba(0, 117, 222, 0.22);
+        --error: #C9373D;
+        --error-soft: #FDEEEF;
       }
       * { box-sizing: border-box; }
       body {
@@ -20,62 +24,211 @@
         min-height: 100dvh;
         display: grid;
         place-items: center;
-        padding: 24px;
-        background: var(--bg);
+        padding: 20px;
+        background:
+          radial-gradient(circle, rgba(128, 125, 114, .22) 1px, transparent 1.5px) center / 22px 22px,
+          radial-gradient(ellipse at 50% 22%, #FFF9ED, transparent 65%),
+          var(--bg);
         color: var(--ink);
         font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", sans-serif;
         -webkit-font-smoothing: antialiased;
       }
       .card {
-        width: min(100%, 380px);
+        width: min(100%, 400px);
         background: var(--surface);
         border: 1px solid var(--line);
         border-radius: 18px;
-        padding: 28px 24px;
-        box-shadow: 0 12px 30px -8px rgba(38, 37, 30, 0.12);
-        text-align: center;
+        padding: 28px 22px;
+        box-shadow: 0 20px 44px -10px rgba(38, 37, 30, 0.14);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 18px;
       }
       .badge {
-        width: 48px;
-        height: 48px;
-        margin: 0 auto 14px;
-        border-radius: 13px;
-        background: #EBF5FF;
-        color: var(--accent);
+        width: 44px;
+        height: 44px;
+        flex: none;
+        border-radius: 12px;
+        background: #FAF9F5;
+        border: 1px solid var(--line);
         display: grid;
         place-items: center;
-        font-size: 22px;
-        font-weight: 700;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .9), 0 2px 6px rgba(38, 37, 30, .07);
       }
-      h1 { margin: 0 0 8px; font-size: 1.25rem; letter-spacing: -0.02em; }
-      p { margin: 0 0 20px; font-size: 0.92rem; line-height: 1.55; color: var(--muted); }
-      code {
-        font-family: ui-monospace, monospace;
-        font-size: 0.84rem;
-        padding: 2px 6px;
-        border-radius: 6px;
-        background: #F2F1EC;
-      }
-      button {
-        border: 0;
+      h1 { margin: 0; font-size: 1.32rem; letter-spacing: -0.02em; }
+      .subtitle { margin: 4px 0 0; font-size: 0.84rem; color: var(--muted); }
+      form { display: grid; gap: 14px; }
+      label { display: grid; gap: 6px; font-size: 0.86rem; font-weight: 600; }
+      label span.opt { font-weight: 400; color: var(--muted); }
+      input {
+        width: 100%;
+        height: 44px;
+        padding: 0 12px;
+        border: 1px solid var(--line);
         border-radius: 9px;
-        padding: 11px 22px;
-        background: var(--accent);
-        color: #fff;
+        background: var(--bg);
+        color: var(--ink);
+        font: inherit;
+        font-size: 15px;
+      }
+      input:focus {
+        outline: none;
+        border-color: var(--accent);
+        background: var(--surface);
+        box-shadow: 0 0 0 3px var(--accent-ring);
+      }
+      .hint { margin: 0; font-size: 0.78rem; line-height: 1.5; color: var(--muted); }
+      .status {
+        margin: 0;
+        padding: 10px 12px;
+        border-radius: 9px;
+        font-size: 0.84rem;
+        line-height: 1.5;
+        display: none;
+      }
+      .status.error { display: block; background: var(--error-soft); color: var(--error); }
+      .status.info { display: block; background: var(--bg-subtle); color: var(--muted); }
+      .actions { display: grid; gap: 8px; margin-top: 4px; }
+      button {
+        width: 100%;
+        min-height: 44px;
+        border: 1px solid transparent;
+        border-radius: 10px;
+        padding: 10px 18px;
         font: inherit;
         font-size: 0.95rem;
         font-weight: 600;
         cursor: pointer;
       }
-      button:active { background: var(--accent-hover); transform: scale(0.98); }
+      button.primary { background: var(--accent); color: #fff; }
+      button.primary:active:not(:disabled) { background: var(--accent-hover); transform: scale(0.985); }
+      button.secondary { background: var(--bg); border-color: var(--line); color: var(--ink); display: none; }
+      button.secondary.visible { display: block; }
+      button:disabled { opacity: 0.6; cursor: default; }
+      .tip {
+        margin: 18px 0 0;
+        padding-top: 14px;
+        border-top: 1px solid var(--line);
+        font-size: 0.78rem;
+        line-height: 1.55;
+        color: var(--muted);
+      }
     </style>
   </head>
   <body>
     <main class="card">
-      <div class="badge" aria-hidden="true">E</div>
-      <h1>Edgeless</h1>
-      <p>请在构建 APK 时通过环境变量 <code>EDGELESS_APP_URL</code> 指定你的 Edgeless 服务地址（例如 <code>https://note.example.com</code>）。</p>
-      <button type="button" onclick="location.reload()">重新加载</button>
+      <div class="brand">
+        <div class="badge" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 100 100" fill="none">
+            <path d="M50 50C38 30 19 30 19 50C19 70 38 70 50 50C62 30 81 30 81 50C81 70 62 70 50 50Z"
+              stroke="#0075DE" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </div>
+        <div>
+          <h1>连接 Edgeless</h1>
+          <p class="subtitle">输入你的自托管服务器地址</p>
+        </div>
+      </div>
+
+      <form id="setup-form" novalidate>
+        <label>
+          <span>服务器地址</span>
+          <input id="server-url" type="url" inputmode="url" autocomplete="url" autocapitalize="none" spellcheck="false"
+            placeholder="https://note.example.com" required />
+        </label>
+        <label>
+          <span>图床域名 <span class="opt">（可选）</span></span>
+          <input id="img-domain" type="text" inputmode="url" autocapitalize="none" spellcheck="false"
+            placeholder="img.example.com" />
+        </label>
+        <p id="status" class="status" role="status"></p>
+        <div class="actions">
+          <button id="submit-btn" class="primary" type="submit">连接并保存</button>
+          <button id="force-btn" class="secondary" type="button">跳过检测，直接保存并连接</button>
+        </div>
+      </form>
+
+      <p class="tip">之后如需更换服务器，长按桌面 Edgeless 图标选择「切换服务器」，或在离线提示页点击「更换服务器地址」即可重新配置。</p>
     </main>
+
+    <script>
+      (function () {
+        const pending = new Map();
+        function callNative(action, payload) {
+          return new Promise((resolve, reject) => {
+            if (!window.edgelessNative || typeof window.edgelessNative.postMessage !== 'function') {
+              reject(new Error('当前环境不支持原生配置接口。'));
+              return;
+            }
+            const reqId = 'cfg-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+            pending.set(reqId, { resolve, reject });
+            window.edgelessNative.postMessage(JSON.stringify(Object.assign({ reqId, action }, payload || {})));
+          });
+        }
+        if (window.edgelessNative) {
+          window.edgelessNative.onmessage = function (event) {
+            try {
+              const msg = JSON.parse(event.data);
+              const entry = pending.get(msg.reqId);
+              if (!entry) return;
+              pending.delete(msg.reqId);
+              if (msg.ok) entry.resolve(msg.data || {});
+              else entry.reject(new Error(msg.error || '操作失败'));
+            } catch (_) {}
+          };
+        }
+
+        const form = document.getElementById('setup-form');
+        const urlInput = document.getElementById('server-url');
+        const imgInput = document.getElementById('img-domain');
+        const statusEl = document.getElementById('status');
+        const submitBtn = document.getElementById('submit-btn');
+        const forceBtn = document.getElementById('force-btn');
+
+        function setStatus(kind, message) {
+          statusEl.className = kind ? 'status ' + kind : 'status';
+          statusEl.textContent = message || '';
+        }
+
+        async function save(verify) {
+          const serverUrl = urlInput.value.trim();
+          const imgDomain = imgInput.value.trim();
+          if (!serverUrl) {
+            setStatus('error', '请先输入服务器地址。');
+            urlInput.focus();
+            return;
+          }
+          submitBtn.disabled = true;
+          forceBtn.disabled = true;
+          setStatus('info', verify ? '正在检测服务器连通性…' : '正在保存并连接…');
+          try {
+            await callNative('setServerConfig', { serverUrl, imgDomain, verify });
+            setStatus('info', '已连接，正在打开 Edgeless…');
+          } catch (err) {
+            setStatus('error', err && err.message ? err.message : '无法连接到服务器，请检查地址。');
+            if (verify) forceBtn.classList.add('visible');
+            submitBtn.disabled = false;
+            forceBtn.disabled = false;
+          }
+        }
+
+        form.addEventListener('submit', function (event) {
+          event.preventDefault();
+          forceBtn.classList.remove('visible');
+          void save(true);
+        });
+        forceBtn.addEventListener('click', function () {
+          void save(false);
+        });
+
+        callNative('getServerConfig').then(function (cfg) {
+          if (cfg.serverUrl) urlInput.value = cfg.serverUrl;
+          if (cfg.imgDomain) imgInput.value = cfg.imgDomain;
+        }).catch(function () {});
+      })();
+    </script>
   </body>
 </html>

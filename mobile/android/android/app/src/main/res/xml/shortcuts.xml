@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="configure_server"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_round"
+        android:shortcutShortLabel="@string/shortcut_switch_server_short"
+        android:shortcutLongLabel="@string/shortcut_switch_server_long">
+        <intent
+            android:action="app.edgeless.notes.CONFIGURE_SERVER"
+            android:targetPackage="app.edgeless.notes"
+            android:targetClass="app.edgeless.notes.MainActivity" />
+    </shortcut>
+</shortcuts>

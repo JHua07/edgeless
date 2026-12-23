@@ -117,7 +117,13 @@ function openNotebook(width: number) {
   }))
   const workspaceElement = (shellTree as Element).props.children as ReactElement
   const renderWorkspace = () => workspace(() => (workspaceElement.type as (props: unknown) => ReactElement)(workspaceElement.props))
-  if (width < 768) click(button(renderWorkspace(), '笔记本'))
+  if (width < 768) {
+    const tabBar = byClass(renderWorkspace(), 'tab-bar')!
+    const tabLabels = elements(tabBar).filter(({ type }) => type === 'button').map(({ props }) =>
+      Children.toArray(props.children as ReactNode).filter(value => typeof value === 'string').join(''))
+    expect(tabLabels).toEqual(['笔记本', '中转站', '图库'])
+    expect(button(tabBar, '笔记本').props['aria-current']).toBe('page')
+  }
   const list = byType(renderWorkspace(), NotebookList)!
   const open = list.props.onOpen as (id: string) => void
   open(notebook.id)

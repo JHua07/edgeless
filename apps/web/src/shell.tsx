@@ -57,8 +57,8 @@ function isMobile() {
 }
 
 const mobileTabs = [
-  { view: 'drop', label: '中转站', icon: Inbox },
   { view: 'notebooks', label: '笔记本', icon: BookOpen },
+  { view: 'drop', label: '中转站', icon: Inbox },
   { view: 'gallery', label: '图库', icon: Images },
 ] as const
 
@@ -155,7 +155,7 @@ function Workspace({ session, onSignOut }: ShellProps) {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [mobile, notebookId, drawerOpen, dismissDrawer, searchOpen])
-  const view = selected === 'drop' && !mobile ? 'notebooks' : selected ?? (mobile ? 'drop' : 'notebooks')
+  const view = selected === 'drop' && !mobile ? 'notebooks' : selected ?? 'notebooks'
   const showNotebooks = view === 'notebooks'
   const editorId = showNotebooks ? notebookId : null
   const mobileDrawerOpen = mobile && editorId !== null && drawerOpen

@@ -181,6 +181,20 @@
   width: 100%;
   height: 100%;
 }
+.glance-image-stage {
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  cursor: zoom-in;
+}
+.glance-image-stage[data-zoomed=true] { cursor: grab; }
+.glance-image-stage[data-dragging=true] { cursor: grabbing; }
+.glance-image-stage img {
+  transform-origin: center center;
+  transition: transform 140ms var(--ease-out-expo);
+  will-change: transform;
+}
+.glance-image-stage[data-dragging=true] img { transition: none; }
 .glance-media-stage :is(img, video) {
   max-width: 100%;
   max-height: calc(100dvh - 160px);

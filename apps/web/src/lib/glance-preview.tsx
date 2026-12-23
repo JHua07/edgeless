@@ -21,6 +21,7 @@ export function GlancePreview({ id, name, mime, size, onClose }: {
   const badge = documentBadge(kind)
   const [expanded, setExpanded] = useState(false)
   const [pdfZoom, setPdfZoom] = useState(1)
+  const [imageZoom, setImageZoom] = useState(1)
   const [pdfPageCount, setPdfPageCount] = useState<number | null>(null)
   const rawUrl = api.assetContentUrl(id, 'raw')
   const previewUrl = api.assetContentUrl(id, kind === 'image' ? 'preview' : 'raw')
@@ -37,6 +38,20 @@ export function GlancePreview({ id, name, mime, size, onClose }: {
               <span className="glance-badge" data-tone={badge.tone}>{badge.label}</span>
               <Dialog.Title className="glance-title" title={name}>{name}</Dialog.Title>
               {typeof size === 'number' && size > 0 && <span className="glance-meta">{formatBytes(size)}</span>}
+              {kind === 'image' && (
+                <div className="glance-pdf-controls" role="group" aria-label="图片缩放控制">
+                  <button type="button" className="glance-mini-btn" aria-label="缩小图片"
+                    disabled={imageZoom <= 0.5} onClick={() => setImageZoom(z => Math.max(0.5, Number((z - 0.25).toFixed(2))))}>
+                    <Minus size={14} aria-hidden="true" />
+                  </button>
+                  <button type="button" className="glance-zoom-readout" title="重置为 100%"
+                    onClick={() => setImageZoom(1)}>{Math.round(imageZoom * 100)}%</button>
+                  <button type="button" className="glance-mini-btn" aria-label="放大图片"
+                    disabled={imageZoom >= 4} onClick={() => setImageZoom(z => Math.min(4, Number((z + 0.25).toFixed(2))))}>
+                    <Plus size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              )}
               {kind === 'pdf' && pdfPageCount !== null && (
                 <div className="glance-pdf-controls" role="group" aria-label="PDF 缩放控制">
                   <span className="glance-meta">共 {pdfPageCount} 页</span>
@@ -65,7 +80,7 @@ export function GlancePreview({ id, name, mime, size, onClose }: {
             </header>
             <div className="glance-body" data-kind={kind}>
               <GlanceBody id={id} name={name} kind={kind} previewUrl={previewUrl} rawUrl={rawUrl}
-                pdfZoom={pdfZoom} onPdfLoaded={setPdfPageCount} />
+                pdfZoom={pdfZoom} imageZoom={imageZoom} onImageZoomChange={setImageZoom} onPdfLoaded={setPdfPageCount} />
             </div>
           </div>
           {/* Zen Browser Glance style floating circular action rail on the top-right edge */}
@@ -92,16 +107,18 @@ export function GlancePreview({ id, name, mime, size, onClose }: {
   )
 }
 
-function GlanceBody({ id, name, kind, previewUrl, rawUrl, pdfZoom, onPdfLoaded }: {
+function GlanceBody({ id, name, kind, previewUrl, rawUrl, pdfZoom, imageZoom, onImageZoomChange, onPdfLoaded }: {
   id: string
   name: string
   kind: DocumentKind
   previewUrl: string
   rawUrl: string
   pdfZoom: number
+  imageZoom: number
+  onImageZoomChange: (next: number) => void
   onPdfLoaded: (count: number) => void
 }) {
-  if (kind === 'image') return <div className="glance-media-stage"><img src={previewUrl} alt={name} /></div>
+  if (kind === 'image') return <GlanceImageViewer src={previewUrl} name={name} zoom={imageZoom} onZoomChange={onImageZoomChange} />
   if (kind === 'video') return <div className="glance-media-stage"><video src={previewUrl} controls aria-label={name} /></div>
   if (kind === 'audio') return <div className="glance-media-stage"><audio src={previewUrl} controls aria-label={name} /></div>
   if (kind === 'pdf') return <GlancePdfViewer assetId={id} zoom={pdfZoom} onLoaded={onPdfLoaded} />
@@ -119,6 +136,80 @@ function GlanceBody({ id, name, kind, previewUrl, rawUrl, pdfZoom, onPdfLoaded }
       <a className="button primary" href={rawUrl} download={name}>
         <Download size={15} aria-hidden="true" />下载原文件
       </a>
+    </div>
+  )
+}
+
+function GlanceImageViewer({ src, name, zoom, onZoomChange }: {
+  src: string
+  name: string
+  zoom: number
+  onZoomChange: (next: number) => void
+}) {
+  const [pan, setPan] = useState({ x: 0, y: 0 })
+  const [dragging, setDragging] = useState(false)
+  const dragState = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number } | null>(null)
+  const pinchState = useRef<{ dist: number; startZoom: number } | null>(null)
+
+  useEffect(() => {
+    if (zoom <= 1) setPan({ x: 0, y: 0 })
+  }, [zoom])
+
+  const clampZoom = (value: number) => Math.max(0.5, Math.min(4, Number(value.toFixed(2))))
+
+  return (
+    <div className="glance-media-stage glance-image-stage"
+      data-zoomed={zoom > 1 ? 'true' : undefined}
+      data-dragging={dragging ? 'true' : undefined}
+      onWheel={event => {
+        event.preventDefault()
+        const delta = event.deltaY < 0 ? 0.2 : -0.2
+        onZoomChange(clampZoom(zoom + delta))
+      }}
+      onTouchStart={event => {
+        if (event.touches.length === 2) {
+          const [a, b] = [event.touches[0]!, event.touches[1]!]
+          pinchState.current = { dist: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), startZoom: zoom }
+        }
+      }}
+      onTouchMove={event => {
+        if (event.touches.length === 2 && pinchState.current) {
+          const [a, b] = [event.touches[0]!, event.touches[1]!]
+          const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+          if (pinchState.current.dist > 0) {
+            onZoomChange(clampZoom(pinchState.current.startZoom * (dist / pinchState.current.dist)))
+          }
+        }
+      }}
+      onTouchEnd={event => {
+        if (event.touches.length < 2) pinchState.current = null
+      }}
+      onPointerDown={event => {
+        if (zoom <= 1 || event.button !== 0) return
+        dragState.current = {
+          pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originX: pan.x, originY: pan.y,
+        }
+        setDragging(true)
+        event.currentTarget.setPointerCapture(event.pointerId)
+      }}
+      onPointerMove={event => {
+        const session = dragState.current
+        if (!session || session.pointerId !== event.pointerId) return
+        setPan({ x: session.originX + (event.clientX - session.startX), y: session.originY + (event.clientY - session.startY) })
+      }}
+      onPointerUp={event => {
+        if (dragState.current?.pointerId === event.pointerId) {
+          dragState.current = null
+          setDragging(false)
+        }
+      }}
+      onPointerCancel={() => {
+        dragState.current = null
+        setDragging(false)
+      }}
+      onDoubleClick={() => onZoomChange(zoom > 1.1 ? 1 : 2.2)}>
+      <img src={src} alt={name} draggable={false}
+        style={{ transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})` }} />
     </div>
   )
 }

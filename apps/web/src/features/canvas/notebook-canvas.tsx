@@ -21,7 +21,9 @@ import { CanvasViewportSync } from './canvas-viewport'
 import { CanvasSyncActivity, CanvasSyncSocket } from './canvas-sync-activity'
 import type { CanvasTransferProps } from './canvas-transfer'
 import { CompactDesktopStylePanel, DraggableCanvasToolbar, DraggableStylePanel } from './draggable-canvas-chrome'
-import { CanvasBottomLeftNavigation, CanvasNavigationContext, CanvasZoom } from './canvas-navigation'
+import {
+  CanvasActions, CanvasBottomLeftNavigation, CanvasHistory, CanvasNavigationContext, CanvasPages, CanvasZoom,
+} from './canvas-navigation'
 import { CanvasBottomLeftDock } from './canvas-bottom-left-dock'
 import type { CanvasSyncStatus } from './canvas-bottom-left-dock'
 import { shapeUtils, syncedShapeUtils } from './shape-utils'
@@ -45,6 +47,9 @@ const readComponents = {
   ContextMenu: null,
   PageMenu: ReadonlyPageMenu,
 } satisfies TLComponents
+const desktopMenu = { MenuPanel: null, MainMenu: null, PageMenu: null, QuickActions: null, ActionsMenu: null } satisfies TLComponents
+const desktopEditComponents = { ...editComponents, ...desktopMenu }
+const desktopReadComponents = { ...readComponents, ...desktopMenu }
 const overrides: TLUiOverrides = {
   translations: { 'zh-cn': { 'action.toggle-grid': '切换网格吸附', 'action.toggle-grid.menu': '网格吸附' } },
   tools: (_, tools) => {
@@ -79,6 +84,9 @@ type CanvasProps = CanvasTransferProps & {
   commandTarget: HTMLElement | null
   pdfTarget: HTMLElement | null
   zoomTarget: HTMLElement | null
+  pagesTarget: HTMLElement | null
+  historyTarget: HTMLElement | null
+  actionsTarget: HTMLElement | null
   mobile: boolean
   title: string
   onUnsyncedRiskChange: (hasRisk: boolean) => void
@@ -109,6 +117,7 @@ export default function NotebookCanvas(props: CanvasProps) {
 }
 
 function CanvasSession({ notebookId, restoreGeneration, initialViewport, initialViewportSeq, canvasBackground, readOnly, commandTarget, pdfTarget, zoomTarget, mobile, title,
+  pagesTarget, historyTarget, actionsTarget,
   onUnsyncedRiskChange, onSyncStatusChange, onExportReady, retry, ...transfer }: CanvasProps & { retry: () => void }) {
   const client = useQueryClient()
   const [pending, setPending] = useState(false)
@@ -183,6 +192,8 @@ function CanvasSession({ notebookId, restoreGeneration, initialViewport, initial
   const offline = failed || (store.status === 'synced-remote' && !synced)
   const hasUnsyncedRisk = offline || pending
   const syncStatus = synced ? pending ? 'saving' : 'synced' : offline ? 'offline' : 'waiting'
+  const editUi = mobile ? editComponents : desktopEditComponents
+  const readUi = mobile ? readComponents : desktopReadComponents
 
   useLayoutEffect(() => {
     onSyncStatusChange(syncStatus)
@@ -228,13 +239,16 @@ function CanvasSession({ notebookId, restoreGeneration, initialViewport, initial
           <CanvasNavigationContext.Provider value={{ mobile, readOnly, syncStatus }}>
             <CanvasBackgroundMode.Provider value={canvasBackground}>
               <Tldraw store={store} shapeUtils={shapeUtils} getShapeVisibility={mindmapShapeVisibility} licenseKey={import.meta.env.VITE_TLDRAW_LICENSE_KEY || undefined}
-                locale="zh-cn" maxAssetSize={maxAssetSize} options={mobile ? options : desktopOptions} components={readOnly ? readComponents : editComponents} overrides={overrides}>
+                locale="zh-cn" maxAssetSize={maxAssetSize} options={mobile ? options : desktopOptions} components={readOnly ? readUi : editUi} overrides={overrides}>
                 <CanvasInteractionMode readOnly={readOnly} />
                 <CanvasViewportSync notebookId={notebookId} restoreGeneration={restoreGeneration}
                   initialViewport={initialViewport} initialViewportSeq={initialViewportSeq} />
                 <CanvasTransfer {...transfer} pdfTarget={pdfTarget} mobile={mobile} />
                 <CanvasCommands target={commandTarget} mobile={mobile} />
                 {!mobile && zoomTarget && <CanvasZoom target={zoomTarget} />}
+                {!mobile && pagesTarget && <CanvasPages target={pagesTarget} readOnly={readOnly} />}
+                {!mobile && !readOnly && historyTarget && <CanvasHistory target={historyTarget} />}
+                {!mobile && !readOnly && actionsTarget && <CanvasActions target={actionsTarget} />}
                 <CanvasExportBridge title={title} onExportReady={onExportReady} />
               </Tldraw>
             </CanvasBackgroundMode.Provider>

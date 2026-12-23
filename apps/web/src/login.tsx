@@ -1,8 +1,9 @@
 import type { SessionInfo } from '@edgeless/shared'
-import { ArrowRight, Layers2, LoaderCircle } from 'lucide-react'
+import { ArrowRight, LoaderCircle } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, loginErrorMessage } from './api'
+import { BrandMark } from './brand-mark'
 import { describeDevice } from './device'
 
 export function Login({ onLogin, sessionExpired }: { onLogin: (session: SessionInfo) => void; sessionExpired?: boolean }) {
@@ -28,7 +29,7 @@ export function Login({ onLogin, sessionExpired }: { onLogin: (session: SessionI
   return (
     <main className="gate">
       <section className="login-card" aria-labelledby="login-title">
-        <div className="brand-icon"><Layers2 size={23} aria-hidden="true" /></div>
+        <div className="brand-icon"><BrandMark size={34} /></div>
         <h1 id="login-title">登录 Edgeless</h1>
         <p className="login-subtitle">无限画布笔记 · 跨设备中转 · 私有图床</p>
         {sessionExpired && <p className="login-notice error" role="alert">登录已失效，请重新登录。</p>}

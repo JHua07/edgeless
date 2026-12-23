@@ -1,11 +1,12 @@
 import type { ApiTokenInfo, DropWithAsset, NotebookListQuery, SessionInfo } from '@edgeless/shared'
 import { QueryClient, QueryClientProvider, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  BookOpen, Images, Inbox, Layers2, PanelLeft, Search, Settings2, X,
+  BookOpen, Images, Inbox, PanelLeft, Search, Settings2, X,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import { api } from './api'
+import { BrandMark } from './brand-mark'
 import type { InsertCanvasDrop } from './features/drops/drop-actions'
 import { dropsKey, focusedDropKey } from './features/drops/drop-state'
 import type { DropsState, FocusedDropState } from './features/drops/drop-state'
@@ -252,7 +253,7 @@ function Workspace({ session, onSignOut }: ShellProps) {
     <div className="workspace">
       {!mobile && sidebarOpen && (
         <aside className="sidebar" id="workspace-sidebar">
-          <div className="brand"><span className="brand-icon"><Layers2 size={18} aria-hidden="true" /></span>Edgeless</div>
+          <div className="brand"><span className="brand-icon"><BrandMark size={22} /></span>Edgeless</div>
           {!editorId && searchButton}
           {filtersNav}
           {showNotebooks && <section className="sidebar-notebooks" aria-label="笔记本列表">

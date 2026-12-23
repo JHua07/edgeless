@@ -57,6 +57,9 @@ export function NotebookEditor({
   const [pdfTarget, setPdfTarget] = useState<HTMLDivElement | null>(null)
   const [commandTarget, setCommandTarget] = useState<HTMLDivElement | null>(null)
   const [zoomTarget, setZoomTarget] = useState<HTMLDivElement | null>(null)
+  const [pagesTarget, setPagesTarget] = useState<HTMLDivElement | null>(null)
+  const [historyTarget, setHistoryTarget] = useState<HTMLDivElement | null>(null)
+  const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(null)
   const [syncStatus, setSyncStatus] = useState<CanvasSyncStatus>('waiting')
   const [exportAction, setExportAction] = useState<CanvasExport | null>(null)
   const [exporting, setExporting] = useState(false)
@@ -154,11 +157,14 @@ export function NotebookEditor({
         {available && !readOnly ? <NotebookTitle notebook={notebook} />
           : <h1 title={notebook?.title}>{notebook?.title ?? '笔记本'}</h1>}
       </div>
+      {available && <div className="capsule-command-host capsule-pages-host" ref={setPagesTarget} />}
     </div>
     {showCommands && <div className="capsule-group" role="group" aria-label="插入与中转">
+      <div className="capsule-command-host capsule-history-host" ref={setHistoryTarget} />
       <div className="capsule-command-host" ref={setPdfTarget} />
       <div className="capsule-command-host canvas-command-bar" ref={setCommandTarget} />
       <div className="capsule-command-host" ref={setTransferTarget} />
+      <div className="capsule-command-host capsule-actions-host" ref={setActionsTarget} />
     </div>}
     {available && <>
       <div className="capsule-group" role="group" aria-label="画布背景与模式">
@@ -290,6 +296,8 @@ export function NotebookEditor({
             <NotebookCanvas notebookId={id} title={notebook.title} readOnly={readOnly}
               transferTarget={showCommands ? transferTarget : null} commandTarget={showCommands ? commandTarget : null}
               pdfTarget={showCommands ? (mobile ? commandTarget : pdfTarget) : null} mobile={mobile} zoomTarget={mobile ? null : zoomTarget}
+              pagesTarget={mobile ? null : pagesTarget} historyTarget={!mobile && showCommands ? historyTarget : null}
+              actionsTarget={!mobile && showCommands ? actionsTarget : null}
               restoreGeneration={notebook.restoreGeneration} initialViewport={notebook.viewport}
               initialViewportSeq={notebook.viewportSeq ?? 0} canvasBackground={background}
               onSyncStatusChange={setSyncStatus} onExportReady={onExportReady}

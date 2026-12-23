@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { Shell } from '../../shell'
 import { CanvasBottomLeftDock } from '../canvas/canvas-bottom-left-dock'
 import { FloatingCanvasPanel } from '../canvas/floating-canvas-panel'
-import { CanvasZoom } from '../canvas/canvas-navigation'
+import { CanvasActions, CanvasHistory, CanvasPages, CanvasZoom } from '../canvas/canvas-navigation'
 import { CapsuleButton, CapsulePopover, CapsuleTooltip } from './editor-capsule'
 import { NotebookActions } from './notebook-actions'
 import { NotebookEditor } from './notebook-editor'
@@ -35,12 +35,20 @@ vi.mock('react', async importOriginal => ({
   useCallback: (callback: unknown) => callback,
   useSyncExternalStore: (_: unknown, snapshot: () => unknown) => snapshot(),
 }))
-const zoomEditor = vi.hoisted(() => ({
+const canvasEditor = vi.hoisted(() => ({
   getZoomLevel: vi.fn(() => 1.195), zoomIn: vi.fn(), zoomOut: vi.fn(), resetZoom: vi.fn(), zoomToFit: vi.fn(),
+  getPages: vi.fn(() => [{ id: 'page:one', name: 'Page 1' }, { id: 'page:two', name: 'Page 2' }]),
+  getCurrentPageId: vi.fn(() => 'page:one'), setCurrentPage: vi.fn(), createPage: vi.fn(),
+  updatePage: vi.fn(), deletePage: vi.fn(), markHistoryStoppingPoint: vi.fn(), options: { maxPages: 12 },
+  getCanUndo: vi.fn(() => false), getCanRedo: vi.fn(() => false), undo: vi.fn(), redo: vi.fn(),
+  getSelectedShapeIds: vi.fn(() => ['shape:one']), duplicateShapes: vi.fn(), deleteShapes: vi.fn(),
+  isIn: vi.fn(() => true), selectAll: vi.fn(), getInstanceState: vi.fn(() => ({ isGridMode: false })),
+  updateInstanceState: vi.fn(),
 }))
 vi.mock('tldraw', () => ({
-  useEditor: () => zoomEditor,
+  useEditor: () => canvasEditor,
   useValue: (_: string, getValue: () => unknown) => getValue(),
+  PageRecordType: { createId: () => 'page:new' },
 }))
 vi.mock('react-dom', async importOriginal => ({
   ...await importOriginal<typeof import('react-dom')>(),
@@ -154,7 +162,9 @@ it('opens a mobile notebook in reading mode with one compact row and no editing 
   expect(byType(tree, FloatingCanvasPanel)).toBeUndefined()
   expect(byType(tree, CanvasBottomLeftDock)).toBeUndefined()
   expect(canvas(tree).props.zoomTarget).toBeNull()
-  expect(canvas(tree).props).toMatchObject({ readOnly: true, commandTarget: null, transferTarget: null })
+  expect(canvas(tree).props).toMatchObject({
+    readOnly: true, mobile: true, commandTarget: null, transferTarget: null, pagesTarget: null, historyTarget: null, actionsTarget: null,
+  })
   expect(styles).toMatch(/\.editor-topbar-mobile\s*\{[^}]*flex-wrap:\s*nowrap/)
 })
 
@@ -163,6 +173,7 @@ it('reveals one horizontally scrollable editing strip and removes it on return t
   click(button(renderEditor(), '编辑'))
   const editing = renderEditor()
   expect(canvas(editing).props.readOnly).toBe(false)
+  expect(canvas(editing).props).toMatchObject({ mobile: true, pagesTarget: null, historyTarget: null, actionsTarget: null })
   const strips = elements(editing).filter(({ props }) => props.className === 'mobile-editor-strip')
   expect(strips).toHaveLength(1)
   expect(styles).toMatch(/\.mobile-editor-strip\s*\{[^}]*flex-wrap:\s*nowrap;\s*overflow-x:\s*auto/)
@@ -233,8 +244,8 @@ it('shows live zoom and sends each capsule popover action to the canvas editor',
   const { view, trigger } = openPopover(zoom, label)
   expect(trigger().props.children).toBe('120%')
   for (const [text, action] of [
-    ['放大 (+)', zoomEditor.zoomIn], ['缩小 (−)', zoomEditor.zoomOut],
-    ['重置 100%', zoomEditor.resetZoom], ['适配全部内容', zoomEditor.zoomToFit],
+    ['放大 (+)', canvasEditor.zoomIn], ['缩小 (−)', canvasEditor.zoomOut],
+    ['重置 100%', canvasEditor.resetZoom], ['适配全部内容', canvasEditor.zoomToFit],
   ] as const) {
     if (!trigger().props['aria-expanded']) click(trigger())
     click(button(view(), text))
@@ -290,7 +301,20 @@ it('opens the live paper swatch picker and closes after choosing one of its four
 it('hides every insert and transfer host in reading mode and keeps export available', async () => {
   const { renderEditor } = openNotebook(1024)
   const editing = renderEditor()
-  expect(elements(editing).filter(({ props }) => String(props.className).includes('capsule-command-host'))).toHaveLength(3)
+  const documentGroup = elements(editing).find(({ props }) => props['aria-label'] === '笔记本导航')!
+  const editingGroup = elements(editing).find(({ props }) => props['aria-label'] === '插入与中转')!
+  expect((Children.toArray(documentGroup.props.children as ReactNode).at(-1) as Element).props.className).toContain('capsule-pages-host')
+  const editHosts = Children.toArray(editingGroup.props.children as ReactNode) as Element[]
+  expect(editHosts[0]?.props.className).toContain('capsule-history-host')
+  expect(editHosts.at(-1)?.props.className).toContain('capsule-actions-host')
+  for (const [name, host] of [['pagesTarget', byClass(documentGroup, 'capsule-pages-host')!],
+    ['historyTarget', editHosts[0]!], ['actionsTarget', editHosts.at(-1)!]] as const) {
+    const target = {}
+    const setTarget = host.props.ref as (target: unknown) => void
+    setTarget(target)
+    expect(canvas(renderEditor()).props[name]).toBe(target)
+  }
+  const pagesTarget = canvas(renderEditor()).props.pagesTarget
   const commandHost = byClass(editing, 'canvas-command-bar')!
   const setCommandTarget = commandHost.props.ref as (target: unknown) => void
   const commandTarget = {}
@@ -300,9 +324,13 @@ it('hides every insert and transfer host in reading mode and keeps export availa
   const mode = elements(editing).find(({ type, props }) => type === CapsuleButton && props.label === '切换到阅读模式')!
   click(button(CapsuleButton(mode.props as Parameters<typeof CapsuleButton>[0]), '切换到阅读模式'))
   const reading = renderEditor()
-  expect(canvas(reading).props).toMatchObject({ readOnly: true, commandTarget: null, pdfTarget: null, transferTarget: null })
+  expect(canvas(reading).props).toMatchObject({
+    readOnly: true, commandTarget: null, pdfTarget: null, transferTarget: null, historyTarget: null, actionsTarget: null,
+    pagesTarget,
+  })
   expect(byType(reading, 'h1')?.props.children).toBe(notebook.title)
-  expect(byClass(reading, 'capsule-command-host')).toBeUndefined()
+  expect(byClass(reading, 'capsule-pages-host')).toBeDefined()
+  expect(elements(reading).find(({ props }) => props['aria-label'] === '插入与中转')).toBeUndefined()
   expect(byClass(reading, 'capsule-zoom-host')).toBeDefined()
   expect(elements(reading).find(({ type, props }) => type === CapsuleButton && props.label === '切换到编辑模式')?.props['aria-pressed']).toBe(true)
   expect(elements(reading).find(({ type, props }) => type === CapsulePopover && props.label === '画布背景：点阵')).toBeDefined()
@@ -319,6 +347,88 @@ it('hides every insert and transfer host in reading mode and keeps export availa
     await Promise.resolve()
   }
   expect(exportCanvas.mock.calls).toEqual([['png'], ['svg'], ['pdf']])
+})
+
+it.each([false, true])('shows the active page and switches pages in the capsule (readOnly=%s)', readOnly => {
+  const { view, trigger } = openPopover(CanvasPages({ target: {} as HTMLElement, readOnly }), '页面：Page 1')
+  const render = instance()
+  const list = () => {
+    const content = byClass(view(), 'canvas-popover')!.props.children as Element
+    return render(() => (content.type as (props: Element['props']) => ReactElement)(content.props))
+  }
+  const page = (name: string) => elements(list()).find(({ type, props }) => type === 'button' && props.title === name)!
+  expect(page('Page 1').props['aria-current']).toBe('page')
+  expect(page('Page 2').props['aria-current']).toBeUndefined()
+  expect(Boolean(button(list(), '新建页面'))).toBe(!readOnly)
+  expect(Boolean(button(list(), '删除页面：Page 2'))).toBe(!readOnly)
+  click(page('Page 2'))
+  expect(canvasEditor.setCurrentPage).toHaveBeenLastCalledWith('page:two')
+  expect(trigger().props['aria-expanded']).toBe(false)
+  if (readOnly) return
+
+  click(trigger())
+  click(button(list(), '删除页面：Page 2'))
+  expect(canvasEditor.deletePage).toHaveBeenCalledWith('page:two')
+  expect(trigger().props['aria-expanded']).toBe(false)
+
+  click(trigger())
+  click(button(list(), '重命名页面：Page 2'))
+  const form = byType(list(), 'form')!
+  const input = byType(form, 'input')!
+  const change = input.props.onChange as (event: unknown) => void
+  change({ target: { value: '  讲义  ' } })
+  const submit = byType(list(), 'form')!.props.onSubmit as (event: unknown) => void
+  submit({ preventDefault: vi.fn() })
+  expect(canvasEditor.updatePage).toHaveBeenCalledWith({ id: 'page:two', name: '讲义' })
+  expect(trigger().props['aria-expanded']).toBe(false)
+
+  click(trigger())
+  click(button(list(), '新建页面'))
+  expect(canvasEditor.createPage).toHaveBeenCalledWith({ id: 'page:new', name: 'Page 3' })
+  expect(canvasEditor.setCurrentPage).toHaveBeenLastCalledWith('page:new')
+})
+
+it('reacts to available undo and redo and dispatches only enabled history actions', () => {
+  vi.stubGlobal('navigator', { platform: 'Win32' })
+  const controls = () => elements(CanvasHistory({ target: {} as HTMLElement }))
+    .filter(element => element.type === CapsuleButton)
+    .map(({ props }) => byType(CapsuleButton(props as Parameters<typeof CapsuleButton>[0]), 'button')!)
+  const [disabledUndo, disabledRedo] = controls()
+  expect(disabledUndo?.props).toMatchObject({ 'aria-label': '撤销 (Ctrl+Z)', 'aria-disabled': true, onClick: undefined })
+  expect(disabledRedo?.props).toMatchObject({ 'aria-label': '重做 (Ctrl+Shift+Z)', 'aria-disabled': true, onClick: undefined })
+  vi.stubGlobal('navigator', { platform: 'MacIntel' })
+  canvasEditor.getCanUndo.mockReturnValueOnce(true)
+  canvasEditor.getCanRedo.mockReturnValueOnce(true)
+  const [undo, redo] = controls()
+  expect(undo?.props).toMatchObject({ 'aria-label': '撤销 (⌘Z)', 'aria-disabled': undefined })
+  expect(redo?.props).toMatchObject({ 'aria-label': '重做 (⌘⇧Z)', 'aria-disabled': undefined })
+  click(undo!)
+  click(redo!)
+  expect(canvasEditor.undo).toHaveBeenCalledOnce()
+  expect(canvasEditor.redo).toHaveBeenCalledOnce()
+})
+
+it('tracks selection and grid snap, executes canvas actions and closes their popover', () => {
+  const target = {} as HTMLElement
+  const label = '画布操作（复制 / 删除 / 全选 / 网格吸附）'
+  canvasEditor.getSelectedShapeIds.mockReturnValueOnce([])
+  const empty = openPopover(CanvasActions({ target }), label)
+  expect(button(empty.view(), '复制副本').props.disabled).toBe(true)
+  expect(button(empty.view(), '删除选中').props.disabled).toBe(true)
+  const { view, trigger } = openPopover(CanvasActions({ target }), label)
+  expect(button(view(), '网格吸附').props['aria-pressed']).toBe(false)
+  for (const text of ['复制副本', '删除选中', '全选本页', '网格吸附']) {
+    if (!trigger().props['aria-expanded']) click(trigger())
+    click(button(view(), text))
+    expect(trigger().props['aria-expanded']).toBe(false)
+  }
+  expect(canvasEditor.duplicateShapes).toHaveBeenCalledWith(['shape:one'])
+  expect(canvasEditor.deleteShapes).toHaveBeenCalledWith(['shape:one'])
+  expect(canvasEditor.selectAll).toHaveBeenCalledOnce()
+  expect(canvasEditor.updateInstanceState).toHaveBeenLastCalledWith({ isGridMode: true })
+  canvasEditor.getInstanceState.mockReturnValueOnce({ isGridMode: true })
+  const snapped = openPopover(CanvasActions({ target }), label)
+  expect(button(snapped.view(), '网格吸附').props['aria-pressed']).toBe(true)
 })
 
 it('dismisses a capsule popover with Escape and restores trigger focus', () => {

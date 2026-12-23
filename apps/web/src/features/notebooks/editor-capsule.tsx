@@ -71,6 +71,7 @@ export function CapsulePopover({ label, icon, align, className, buttonClassName,
     place()
     const observer = new ResizeObserver(place)
     observer.observe(anchor.closest('.editor-pane') ?? anchor)
+    observer.observe(menu)
     return () => observer.disconnect()
   }, [align, className, open])
 

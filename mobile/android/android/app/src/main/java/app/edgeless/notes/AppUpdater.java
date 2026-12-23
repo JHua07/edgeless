@@ -29,6 +29,10 @@ final class AppUpdater {
         void onProgress(int percent, long downloadedBytes, long totalBytes);
     }
 
+    interface ArchiveValidator {
+        void validate(File archive) throws Exception;
+    }
+
     private AppUpdater() {}
 
     static String releasesPageUrl() {
@@ -76,9 +80,18 @@ final class AppUpdater {
             String tag = location.substring(idx + "/releases/tag/".length()).trim();
             if (!tag.startsWith(TAG_PREFIX)) return null;
             String latestVersion = tag.substring(TAG_PREFIX.length());
-            if (latestVersion.isEmpty()) return null;
+            if (!isStableVersion(latestVersion)) return null;
             boolean hasUpdate = compareVersions(latestVersion, currentVersion) > 0;
             String assetName = "edgeless-v" + latestVersion + "-android.apk";
+            String downloadUrl = ALLOWED_DOWNLOAD_PREFIX + tag + "/" + assetName;
+            if (hasUpdate) {
+                HttpURLConnection asset = openTrustedConnection(downloadUrl, currentVersion, true, "HEAD");
+                try {
+                    if (asset.getResponseCode() != 200) return null;
+                } finally {
+                    asset.disconnect();
+                }
+            }
             return new JSONObject()
                     .put("currentVersion", currentVersion)
                     .put("currentVersionCode", currentVersionCode)
@@ -91,7 +104,7 @@ final class AppUpdater {
                     .put("releaseUrl", RELEASES_PAGE + "/tag/" + tag)
                     .put("assetName", assetName)
                     .put("assetSize", 0)
-                    .put("downloadUrl", ALLOWED_DOWNLOAD_PREFIX + tag + "/" + assetName);
+                    .put("downloadUrl", downloadUrl);
         } catch (Exception ignored) {
             return null;
         } finally {
@@ -108,11 +121,11 @@ final class AppUpdater {
 
         for (int i = 0; i < releases.length(); i++) {
             JSONObject release = releases.optJSONObject(i);
-            if (release == null || release.optBoolean("draft", false)) continue;
+            if (release == null || release.optBoolean("draft", false) || release.optBoolean("prerelease", false)) continue;
             String tag = release.optString("tag_name", "").trim();
             if (!tag.startsWith(TAG_PREFIX)) continue;
             String candidateVersion = tag.substring(TAG_PREFIX.length());
-            if (candidateVersion.isEmpty()) continue;
+            if (!isStableVersion(candidateVersion)) continue;
 
             JSONArray assets = release.optJSONArray("assets");
             JSONObject apkAsset = findApkAsset(assets);
@@ -148,7 +161,8 @@ final class AppUpdater {
                 .put("downloadUrl", bestAsset.optString("browser_download_url", ""));
     }
 
-    static File downloadApk(File cacheDir, String downloadUrl, String currentVersion, ProgressListener listener)
+    static File downloadApk(File cacheDir, String downloadUrl, String currentVersion,
+                            ArchiveValidator validator, ProgressListener listener)
             throws Exception {
         if (downloadUrl == null || !downloadUrl.startsWith(ALLOWED_DOWNLOAD_PREFIX) || !downloadUrl.endsWith(".apk")) {
             throw new IllegalArgumentException("仅允许从 Edgeless 官方 GitHub Release 下载更新包。");
@@ -158,42 +172,52 @@ final class AppUpdater {
         if (!updatesDir.exists() && !updatesDir.mkdirs()) {
             throw new IOException("无法创建更新缓存目录。");
         }
-        File partFile = new File(updatesDir, "edgeless-update.apk.part");
-        File targetFile = new File(updatesDir, "edgeless-update.apk");
-        //noinspection ResultOfMethodCallIgnored
-        partFile.delete();
-
-        HttpURLConnection conn = openTrustedConnection(downloadUrl, currentVersion, true);
+        HttpURLConnection conn = openTrustedConnection(downloadUrl, currentVersion, true, "GET");
         try {
             int code = conn.getResponseCode();
             if (code != 200) {
                 throw new IOException("下载更新包失败（HTTP " + code + "）。");
             }
-            long totalBytes = conn.getContentLengthLong();
-            if (totalBytes > MAX_APK_BYTES) {
-                throw new IOException("更新包体积异常，已中止下载。");
+            try (InputStream in = new BufferedInputStream(conn.getInputStream())) {
+                return storeApk(updatesDir, in, conn.getContentLengthLong(), validator, listener);
             }
+        } finally {
+            conn.disconnect();
+        }
+    }
 
+    static File storeApk(File updatesDir, InputStream in, long totalBytes,
+                         ArchiveValidator validator, ProgressListener listener) throws Exception {
+        if (totalBytes == 0 || totalBytes > MAX_APK_BYTES) {
+            throw new IOException("更新包体积异常，已中止下载。");
+        }
+        // PackageManager expects the archive filename to end in .apk.
+        File partFile = File.createTempFile("edgeless-part-", ".apk", updatesDir);
+        File targetFile = new File(updatesDir, "edgeless-update.apk");
+        try {
             long downloaded = 0;
-            int lastPercent = -1;
+            int lastPercent = Integer.MIN_VALUE;
             long lastEmit = 0;
             byte[] buffer = new byte[32 * 1024];
 
-            try (InputStream in = new BufferedInputStream(conn.getInputStream());
-                 FileOutputStream out = new FileOutputStream(partFile)) {
+            try (FileOutputStream out = new FileOutputStream(partFile)) {
                 int read;
                 while ((read = in.read(buffer)) != -1) {
                     downloaded += read;
                     if (downloaded > MAX_APK_BYTES) {
                         throw new IOException("更新包超过允许大小限制。");
                     }
+                    if (totalBytes > 0 && downloaded > totalBytes) {
+                        throw new IOException("更新包长度与服务器声明不符。");
+                    }
                     out.write(buffer, 0, read);
                     if (listener != null) {
                         int percent = totalBytes > 0
-                                ? (int) Math.min(100, (downloaded * 100L) / totalBytes)
+                                ? (int) Math.min(99, (downloaded * 100L) / totalBytes)
                                 : -1;
                         long now = System.currentTimeMillis();
-                        if (percent != lastPercent && (now - lastEmit >= 120 || percent == 100)) {
+                        if (lastPercent == Integer.MIN_VALUE ||
+                                ((percent == -1 || percent != lastPercent) && now - lastEmit >= 120)) {
                             lastPercent = percent;
                             lastEmit = now;
                             listener.onProgress(percent, downloaded, totalBytes);
@@ -203,23 +227,20 @@ final class AppUpdater {
                 out.flush();
             }
 
-            if (targetFile.exists()) {
-                //noinspection ResultOfMethodCallIgnored
-                targetFile.delete();
+            if (downloaded == 0 || (totalBytes > 0 && downloaded != totalBytes)) {
+                throw new IOException("更新包下载不完整。");
             }
-            if (!partFile.renameTo(targetFile)) {
+            validator.validate(partFile);
+            if ((targetFile.exists() && !targetFile.delete()) || !partFile.renameTo(targetFile)) {
                 throw new IOException("无法保存更新包文件。");
             }
             if (listener != null) {
                 listener.onProgress(100, downloaded, totalBytes > 0 ? totalBytes : downloaded);
             }
             return targetFile;
-        } catch (Exception e) {
+        } finally {
             //noinspection ResultOfMethodCallIgnored
             partFile.delete();
-            throw e;
-        } finally {
-            conn.disconnect();
         }
     }
 
@@ -230,7 +251,7 @@ final class AppUpdater {
             if (asset == null) continue;
             String name = asset.optString("name", "").toLowerCase(Locale.ROOT);
             String url = asset.optString("browser_download_url", "");
-            if (name.endsWith(".apk") && url.startsWith(ALLOWED_DOWNLOAD_PREFIX)) {
+            if (name.endsWith(".apk") && url.startsWith(ALLOWED_DOWNLOAD_PREFIX) && url.endsWith(".apk")) {
                 return asset;
             }
         }
@@ -238,7 +259,7 @@ final class AppUpdater {
     }
 
     private static String fetchText(String urlString, String currentVersion) throws Exception {
-        HttpURLConnection conn = openTrustedConnection(urlString, currentVersion, false);
+        HttpURLConnection conn = openTrustedConnection(urlString, currentVersion, false, "GET");
         try {
             int code = conn.getResponseCode();
             if (code != 200) {
@@ -259,7 +280,8 @@ final class AppUpdater {
         }
     }
 
-    private static HttpURLConnection openTrustedConnection(String startUrl, String currentVersion, boolean allowAssetRedirect)
+    private static HttpURLConnection openTrustedConnection(
+            String startUrl, String currentVersion, boolean allowAssetRedirect, String method)
             throws IOException {
         String current = startUrl;
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -267,7 +289,8 @@ final class AppUpdater {
                 throw new IOException("拒绝访问不受信任的更新地址。");
             }
             HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
-            conn.setRequestMethod("GET");
+            conn.setRequestMethod(method);
+            if (allowAssetRedirect) conn.setRequestProperty("Accept-Encoding", "identity");
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
             conn.setInstanceFollowRedirects(false);
@@ -312,6 +335,10 @@ final class AppUpdater {
             if (va != vb) return Integer.compare(va, vb);
         }
         return 0;
+    }
+
+    static boolean isStableVersion(String version) {
+        return version.matches("[0-9]+(?:\\.[0-9]+)*");
     }
 
     private static int[] parseVersionParts(String raw) {

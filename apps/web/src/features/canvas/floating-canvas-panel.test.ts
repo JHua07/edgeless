@@ -90,6 +90,62 @@ describe('floating canvas panel persistence', () => {
 })
 
 describe('integrated panel controls', () => {
+  it('clears both feedback attributes when two panels reverse collision roles', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    const bounds = { left: 0, top: 0, width: 500, height: 350 }
+    const elements: HTMLElement[] = []
+    const pane = {
+      querySelectorAll: () => elements,
+      dispatchEvent: vi.fn(),
+    }
+    type Grip = ReactElement<Record<'onPointerDown' | 'onPointerMove' | 'onPointerUp', (event: unknown) => void>>
+    function panel(name: 'toolbar' | 'top-capsule', left: number) {
+      hooks.values = []
+      hooks.slot = 0
+      const view = FloatingCanvasPanel({ name, children: null })
+      const node = {
+        dataset: { panel: name, colliding: undefined, bumped: undefined },
+        style: { setProperty: vi.fn() },
+        closest: () => pane,
+        contains: () => false,
+        offsetParent: { getBoundingClientRect: () => bounds },
+        getBoundingClientRect: () => ({ left, top: 60, width: 100, height: 40 }),
+      }
+      view.props.ref.current = node
+      elements.push(node as unknown as HTMLElement)
+      const [controls] = view.props.children as [ReactElement<{ children: Grip[] }>]
+      const grip = controls.props.children[0]!
+      return {
+        node,
+        collide(targetX: number) {
+          const currentTarget = { setPointerCapture: vi.fn(), hasPointerCapture: () => false }
+          const pointer = { button: 0, pointerId: 1, clientX: left, clientY: 60, currentTarget, stopPropagation: vi.fn() }
+          grip.props.onPointerDown(pointer)
+          grip.props.onPointerMove({ ...pointer, clientX: targetX })
+          grip.props.onPointerUp(pointer)
+        },
+      }
+    }
+    try {
+      const toolbar = panel('toolbar', 40)
+      const capsule = panel('top-capsule', 220)
+      toolbar.collide(220)
+      vi.advanceTimersByTime(100)
+      capsule.collide(40)
+      for (const { node } of [toolbar, capsule]) {
+        expect(node.dataset).toMatchObject({ bumped: 'true', colliding: 'true' })
+      }
+      vi.advanceTimersByTime(341)
+      for (const { node } of [toolbar, capsule]) {
+        expect(node.dataset).not.toHaveProperty('bumped')
+        expect(node.dataset).not.toHaveProperty('colliding')
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it.each(['toolbar', 'style-panel', 'top-capsule'] as const)(
     'captures the %s grip, clamps the drag, saves it, and returns to dock on pin or double-click', name => {
       hooks.values = []

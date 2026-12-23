@@ -131,7 +131,8 @@ async function storeUpload(app: FastifyInstance, bytes: Buffer, originalName: st
 const jobs = new WeakMap<FastifyInstance, Map<string, Promise<AssetUploadResponse | null>>>()
 
 export async function ingestAssetBuffer(
-  app: FastifyInstance, bytes: Buffer, originalName: string, { defaultVisibility }: { defaultVisibility: Visibility },
+  app: FastifyInstance, bytes: Buffer, originalName: string,
+  { defaultVisibility, onPromoted }: { defaultVisibility: Visibility; onPromoted?: (assetId: string) => void },
 ): Promise<AssetUploadResponse | null> {
   if (bytes.length > app.env.MAX_FILE_SIZE_BYTES) {
     throw Object.assign(new Error('File too large'), { statusCode: 413 })
@@ -161,6 +162,7 @@ export async function ingestAssetBuffer(
     const promoted = withFreshSlug(publicSlug => app.db.update(assets)
       .set({ visibility: 'public', publicSlug, visibilityChangedAt: Date.now() })
       .where(eq(assets.id, current.id)).returning(assetMetadata).get())
+    onPromoted?.(promoted.id)
     return { ...promoted, deduplicated: true }
   }
   return result

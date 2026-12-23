@@ -1,5 +1,5 @@
 import { CheckCircle2, Download, ExternalLink, RefreshCw, Server, Smartphone } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   checkAndroidAppUpdate, getAndroidAppInfo, installAndroidAppUpdate,
   isAndroidNativeBridgeAvailable, openAndroidExternalUrl, openAndroidServerSetup,
@@ -17,6 +17,7 @@ export function AndroidAppSettings() {
   const [installing, setInstalling] = useState(false)
   const [progress, setProgress] = useState<AndroidUpdateProgress | null>(null)
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null)
+  const operation = useRef<'check' | 'install' | null>(null)
 
   useEffect(() => {
     if (!isAndroid) return
@@ -31,14 +32,18 @@ export function AndroidAppSettings() {
 
   useEffect(() => {
     if (!isAndroid) return
-    return subscribeAndroidUpdateProgress(next => setProgress(next))
+    return subscribeAndroidUpdateProgress(next => {
+      if (operation.current === 'install') setProgress(next)
+    })
   }, [isAndroid])
 
   if (!isAndroid) return null
 
   async function handleCheckUpdate() {
-    if (checking || installing) return
+    if (operation.current) return
+    operation.current = 'check'
     setChecking(true)
+    setUpdate(null)
     setMessage(null)
     setProgress(null)
     try {
@@ -55,17 +60,20 @@ export function AndroidAppSettings() {
         error: true,
       })
     } finally {
+      operation.current = null
       setChecking(false)
     }
   }
 
   async function handleInstallUpdate() {
-    if (!update?.downloadUrl || installing) return
+    if (!update?.downloadUrl || operation.current) return
+    operation.current = 'install'
     setInstalling(true)
     setMessage(null)
     setProgress({ event: 'update-progress', percent: 0, downloadedBytes: 0, totalBytes: update.assetSize ?? 0 })
     try {
-      await installAndroidAppUpdate(update.downloadUrl)
+      const result = await installAndroidAppUpdate(update.downloadUrl)
+      if (!result.started) throw new Error('无法启动系统安装器，请重试。')
       setMessage({ text: '更新包已下载，请在弹出的系统安装界面确认安装。' })
     } catch (error) {
       setMessage({
@@ -73,6 +81,7 @@ export function AndroidAppSettings() {
         error: true,
       })
     } finally {
+      operation.current = null
       setInstalling(false)
     }
   }
@@ -142,7 +151,7 @@ export function AndroidAppSettings() {
               </span>
             </div>
           )}
-          <button type="button" className="button primary" disabled={installing} onClick={() => void handleInstallUpdate()}>
+          <button type="button" className="button primary" disabled={checking || installing} onClick={() => void handleInstallUpdate()}>
             <Download size={15} aria-hidden="true" />{installing ? '正在下载安装包…' : `下载并安装 v${update.latestVersion}`}
           </button>
         </div>

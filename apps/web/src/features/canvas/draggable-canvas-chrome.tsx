@@ -16,7 +16,7 @@ import { CapsuleTooltip } from '../notebooks/editor-capsule'
 import { CanvasNavigationContext } from './canvas-navigation'
 import { FloatingCanvasPanel } from './floating-canvas-panel'
 import { readPanelCollapsed, savePanelCollapsed } from './floating-canvas-panel-position'
-import { collectOverlayObstacles, resolveOverlayPlacement } from './floating-panel-collision'
+import { collectOverlayObstacles, PANEL_LAYOUT_EVENT, resolveOverlayPlacement } from './floating-panel-collision'
 
 type StyleMenuKey = 'color' | 'opacity' | 'fill' | 'dash' | 'size' | 'text' | 'shape'
 
@@ -141,9 +141,14 @@ function SplitStyleItem({ label, open, onToggle, onClose, shield, icon, popoverC
     const place = () => placeStylePopover(anchor, menu)
     place()
     const observer = new ResizeObserver(place)
-    observer.observe(anchor.closest('.editor-pane') ?? anchor)
+    const pane = anchor.closest('.editor-pane')
+    observer.observe(pane ?? anchor)
     observer.observe(menu)
-    return () => observer.disconnect()
+    pane?.addEventListener(PANEL_LAYOUT_EVENT, place)
+    return () => {
+      observer.disconnect()
+      pane?.removeEventListener(PANEL_LAYOUT_EVENT, place)
+    }
   }, [open])
 
   return (

@@ -42,6 +42,7 @@
   --radius-pill: 999px;
   --safe-top: max(env(safe-area-inset-top, 0px), var(--edgeless-inset-top, 0px));
   --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--edgeless-inset-bottom, 0px));
+  --mobile-nav-height: calc(44px + 2 * 6px + 1px);
   --safe-left: max(env(safe-area-inset-left, 0px), var(--edgeless-inset-left, 0px));
   --safe-right: max(env(safe-area-inset-right, 0px), var(--edgeless-inset-right, 0px));
   font-family: var(--font-ui);
@@ -167,6 +168,35 @@ body { margin: 0; }
 .login-card .login-notice { margin-bottom: 14px; padding: 9px 11px; border-radius: var(--radius-control); background: var(--error-soft); }
 .login-card input { background: var(--bg); }
 .login-card .primary { min-height: 44px; }
+.login-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.login-field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.login-fill-current {
+  padding: 2px 6px;
+  border-radius: 6px;
+  color: var(--accent-hover);
+  font-size: .78rem;
+  font-weight: 600;
+}
+.login-fill-current:hover:not(:disabled) { background: var(--accent-soft); }
+.login-switch-hint {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
+  border-radius: var(--radius-control);
+  background: var(--accent-soft);
+  color: var(--ink-secondary);
+  font-size: .82rem;
+  line-height: 1.5;
+}
+.login-switch-hint strong { color: var(--accent-hover); word-break: break-all; }
 .form-stack { display: grid; gap: 16px; }
 .form-stack .primary { min-height: 42px; }
 
@@ -655,8 +685,8 @@ button.nav-item:is([aria-current], [data-active=true]), .drawer-toggle[aria-expa
   opacity: 1;
   visibility: visible;
 }
-.capsule-document > .capsule-tooltip-anchor:nth-child(-n+2) > .capsule-tooltip { left: 0; --tooltip-x: 0; }
-.capsule-workspace .capsule-tooltip { left: auto; right: 0; --tooltip-x: 0; }
+.capsule-document > .capsule-tooltip-anchor:nth-child(-n+2) > .capsule-tooltip:not([data-side]) { left: 0; --tooltip-x: 0; }
+.capsule-workspace .capsule-tooltip:not([data-side]) { left: auto; right: 0; --tooltip-x: 0; }
 .capsule-popover-anchor { position: relative; }
 .capsule-popover-anchor:has(.capsule-popover) .capsule-tooltip { display: none; }
 .capsule-popover {
@@ -1298,6 +1328,7 @@ button.nav-item:is([aria-current], [data-active=true]), .drawer-toggle[aria-expa
   align-items: center;
   gap: 6px;
 }
+.gallery-lightbox-error { flex-basis: 100%; }
 .gallery-lightbox-actions .button, .gallery-lightbox-right .button {
   min-height: 32px;
   padding: 4px 10px;

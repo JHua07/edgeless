@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
-import { collectOverlayObstacles, resolveOverlayPlacement } from '../canvas/floating-panel-collision'
+import { collectOverlayObstacles, PANEL_LAYOUT_EVENT, resolveOverlayPlacement } from '../canvas/floating-panel-collision'
 
 function placeCapsuleOverlay(anchor: HTMLElement, overlay: HTMLElement, align: 'start' | 'center' | 'end') {
   const pane = anchor.closest('.editor-pane')
@@ -76,9 +76,14 @@ export function CapsulePopover({ label, icon, align, className, buttonClassName,
     const place = () => placeCapsuleOverlay(anchor, menu, alignment)
     place()
     const observer = new ResizeObserver(place)
-    observer.observe(anchor.closest('.editor-pane') ?? anchor)
+    const pane = anchor.closest('.editor-pane')
+    observer.observe(pane ?? anchor)
     observer.observe(menu)
-    return () => observer.disconnect()
+    pane?.addEventListener(PANEL_LAYOUT_EVENT, place)
+    return () => {
+      observer.disconnect()
+      pane?.removeEventListener(PANEL_LAYOUT_EVENT, place)
+    }
   }, [align, className, open])
 
   function close() {

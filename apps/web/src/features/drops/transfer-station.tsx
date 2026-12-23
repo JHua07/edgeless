@@ -88,7 +88,7 @@ export function TransferStation({ sync, insertOnCanvas, focusDrop }: {
   const textTooLong = draft.length > maxTextLength
 
   const report = (message: string, error = false) => setFeedback({ message, error })
-  const upsert = (drop: DropWithAsset) => sync.applyEvent({ type: 'drop.upsert', drop })
+  const upsert = (drop: DropWithAsset) => { void sync.reconcileDrop(drop.seq) }
 
   async function sendText(event: FormEvent) {
     event.preventDefault()

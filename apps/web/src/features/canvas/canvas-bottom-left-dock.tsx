@@ -1,6 +1,7 @@
 import { Map } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentType } from 'react'
+import { PANEL_LAYOUT_EVENT } from './floating-panel-collision'
 
 export type CanvasSyncStatus = 'synced' | 'offline' | 'waiting' | 'saving'
 
@@ -23,12 +24,19 @@ export function CanvasBottomLeftDock({ syncStatus, Minimap, showSyncStatus = tru
     try { return globalThis.localStorage?.getItem(minimapKey) === 'true' } catch { return false }
   })
   const minimapId = useId()
+  const dock = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const pane = dock.current?.closest('.editor-pane')
+    const notify = () => pane?.dispatchEvent(new Event(PANEL_LAYOUT_EVENT))
+    notify()
+    return () => { notify() }
+  }, [minimapOpen, showSyncStatus, Minimap])
   const syncMessage = syncMessages[syncStatus]
   const minimapLabel = minimapOpen ? '隐藏鹰眼' : '显示鹰眼'
 
   if (!showSyncStatus && !Minimap) return null
 
-  return <div className="canvas-bottom-left-dock">
+  return <div className="canvas-bottom-left-dock" ref={dock}>
     {minimapOpen && Minimap && <div className="canvas-minimap-card" id={minimapId}><Minimap /></div>}
     <div className="canvas-bottom-left-status" data-compact={!showSyncStatus ? 'true' : undefined}
       role="group" aria-label={showSyncStatus ? '画布状态与导航' : '画布鹰眼导航'}>

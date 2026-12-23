@@ -5,6 +5,7 @@ type Size = { width: number, height: number }
 
 export const PANEL_EDGE_MARGIN = 8
 export const PANEL_COLLISION_GAP = 8
+export const PANEL_LAYOUT_EVENT = 'edgeless:panel-layout-change'
 
 export type CollisionResult = {
   position: Point

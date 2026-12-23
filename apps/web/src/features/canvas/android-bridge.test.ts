@@ -76,6 +76,24 @@ it('queues Android backups directly without fetching a blob into WebView', async
   expect(fetch).not.toHaveBeenCalled()
 })
 
+it('ignores progress from a timed-out Android install after a new request starts', async () => {
+  vi.useFakeTimers()
+  const { emit, requests } = native()
+  const receive = vi.fn()
+  const unsubscribe = subscribeAndroidUpdateProgress(receive)
+  const first = expect(installAndroidAppUpdate('https://app.example.test/update.apk')).rejects.toThrow('超时')
+  await vi.advanceTimersByTimeAsync(180_000)
+  await first
+  const second = installAndroidAppUpdate('https://app.example.test/update.apk')
+  const progress = { event: 'update-progress', downloadedBytes: 32, totalBytes: -1, percent: -1 }
+  emit({ ...progress, reqId: requests[0]!.reqId })
+  emit({ ...progress, reqId: requests[1]!.reqId })
+  expect(receive).toHaveBeenCalledExactlyOnceWith({ ...progress, reqId: requests[1]!.reqId })
+  emit({ reqId: requests[1]!.reqId, ok: true, data: { started: true } })
+  await expect(second).resolves.toEqual({ started: true })
+  unsubscribe()
+})
+
 it('exports files in bounded chunks and waits for native finish', async () => {
   let written = 0
   const { actions, requests } = native({

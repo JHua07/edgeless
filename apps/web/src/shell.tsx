@@ -103,10 +103,10 @@ function Workspace({ session, onSignOut }: ShellProps) {
   const searchReturn = useRef<HTMLElement>(null)
   const canvasEditing = useRef<(() => boolean) | null>(null)
   const drops = useDropsSync()
-  const { applyEvent } = drops
+  const { reconcileDrop } = drops
   const onInsertChange = useCallback((insert: InsertCanvasDrop | null) => setInsertOnCanvas(() => insert), [])
   const onEditingCheckChange = useCallback((check: (() => boolean) | null) => { canvasEditing.current = check }, [])
-  const onDropSent = useCallback((drop: DropWithAsset) => applyEvent({ type: 'drop.upsert', drop }), [applyEvent])
+  const onDropSent = useCallback((drop: DropWithAsset) => { void reconcileDrop(drop.seq) }, [reconcileDrop])
   const onShareSent = useCallback((drop: DropWithAsset) => {
     onDropSent(drop)
     if (drop.asset) void client.invalidateQueries({ queryKey: assetsKey })

@@ -11,7 +11,7 @@ import type { DocumentKind } from './document-preview'
 import { formatBytes } from './files'
 import './glance-preview.css'
 
-export function GlancePreview({ id, name, mime, size, indexLabel, onPrev, onNext, footer, onClose }: {
+export function GlancePreview({ id, name, mime, size, indexLabel, onPrev, onNext, disableNavigation, footer, onClose }: {
   id: string
   name: string
   mime: string
@@ -19,9 +19,14 @@ export function GlancePreview({ id, name, mime, size, indexLabel, onPrev, onNext
   indexLabel?: string
   onPrev?: () => void
   onNext?: () => void
+  disableNavigation?: boolean
   footer?: ReactNode
   onClose: () => void
 }) {
+  if (disableNavigation) {
+    onPrev = undefined
+    onNext = undefined
+  }
   const kind = classifyDocument(name, mime)
   const badge = documentBadge(kind)
   const [expanded, setExpanded] = useState(false)
@@ -40,7 +45,7 @@ export function GlancePreview({ id, name, mime, size, indexLabel, onPrev, onNext
   useEffect(() => {
     if (!onPrev && !onNext) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
       const target = event.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
       if (event.key === 'ArrowLeft' && onPrev) {
@@ -131,7 +136,7 @@ export function GlancePreview({ id, name, mime, size, indexLabel, onPrev, onNext
                   <ChevronLeft size={20} aria-hidden="true" />
                 </button>
               )}
-              <GlanceBody id={id} name={name} kind={kind} previewUrl={previewUrl} rawUrl={rawUrl}
+              <GlanceBody key={id} id={id} name={name} kind={kind} previewUrl={previewUrl} rawUrl={rawUrl}
                 pdfZoom={pdfZoom} imageZoom={imageZoom} onImageZoomChange={setImageZoom}
                 onSwipePrev={onPrev} onSwipeNext={onNext} onPdfLoaded={setPdfPageCount} />
               {onNext && (
@@ -211,29 +216,65 @@ function GlanceImageViewer({ src, name, zoom, onZoomChange, onSwipePrev, onSwipe
 }) {
   const [pan, setPan] = useState({ x: 0, y: 0 })
   const [dragging, setDragging] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const stage = useRef<HTMLDivElement>(null)
+  const image = useRef<HTMLImageElement>(null)
   const dragState = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number } | null>(null)
   const pinchState = useRef<{ dist: number; startZoom: number } | null>(null)
   const swipeState = useRef<{ startX: number; startY: number } | null>(null)
 
   useEffect(() => {
-    setPan({ x: 0, y: 0 })
-  }, [src])
-
-  useEffect(() => {
-    if (zoom <= 1) setPan({ x: 0, y: 0 })
+    const host = stage.current
+    const media = image.current
+    if (!host || !media) return
+    function clampCurrentPan() {
+      setPan(current => {
+        const next = clampPan(current.x, current.y)
+        return next.x === current.x && next.y === current.y ? current : next
+      })
+    }
+    clampCurrentPan()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(clampCurrentPan)
+    observer.observe(host)
+    observer.observe(media)
+    return () => observer.disconnect()
   }, [zoom])
 
-  const clampZoom = (value: number) => Math.max(0.5, Math.min(4, Number(value.toFixed(2))))
+  function clampPan(x: number, y: number) {
+    const host = stage.current
+    const media = image.current
+    if (!host || !media || zoom <= 1) return { x: 0, y: 0 }
+    function limit(stageSize: number, imageSize: number) {
+      const visible = Math.min(24, stageSize, imageSize)
+      return Math.max(0, (stageSize + imageSize) / 2 - visible)
+    }
+    const maxX = limit(host.clientWidth, media.offsetWidth * zoom)
+    const maxY = limit(host.clientHeight, media.offsetHeight * zoom)
+    return { x: Math.max(-maxX, Math.min(maxX, x)), y: Math.max(-maxY, Math.min(maxY, y)) }
+  }
+
+  useEffect(() => {
+    const host = stage.current
+    if (!host) return
+    function wheel(event: WheelEvent) {
+      if (!event.deltaY) return
+      event.preventDefault()
+      onZoomChange(clampImageZoom(zoom + (event.deltaY < 0 ? 0.2 : -0.2)))
+    }
+    host.addEventListener('wheel', wheel, { passive: false })
+    return () => host.removeEventListener('wheel', wheel)
+  }, [onZoomChange, zoom])
+
+  function cancelGesture() {
+    dragState.current = pinchState.current = swipeState.current = null
+    setDragging(false)
+  }
 
   return (
-    <div className="glance-media-stage glance-image-stage"
+    <div ref={stage} className="glance-media-stage glance-image-stage"
       data-zoomed={zoom > 1 ? 'true' : undefined}
       data-dragging={dragging ? 'true' : undefined}
-      onWheel={event => {
-        event.preventDefault()
-        const delta = event.deltaY < 0 ? 0.2 : -0.2
-        onZoomChange(clampZoom(zoom + delta))
-      }}
       onTouchStart={event => {
         if (event.touches.length === 2) {
           swipeState.current = null
@@ -249,7 +290,7 @@ function GlanceImageViewer({ src, name, zoom, onZoomChange, onSwipePrev, onSwipe
           const [a, b] = [event.touches[0]!, event.touches[1]!]
           const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
           if (pinchState.current.dist > 0) {
-            onZoomChange(clampZoom(pinchState.current.startZoom * (dist / pinchState.current.dist)))
+            onZoomChange(clampImageZoom(pinchState.current.startZoom * (dist / pinchState.current.dist)))
           }
         }
       }}
@@ -266,6 +307,7 @@ function GlanceImageViewer({ src, name, zoom, onZoomChange, onSwipePrev, onSwipe
           swipeState.current = null
         }
       }}
+      onTouchCancel={cancelGesture}
       onPointerDown={event => {
         if (zoom <= 1 || event.button !== 0) return
         dragState.current = {
@@ -277,7 +319,7 @@ function GlanceImageViewer({ src, name, zoom, onZoomChange, onSwipePrev, onSwipe
       onPointerMove={event => {
         const session = dragState.current
         if (!session || session.pointerId !== event.pointerId) return
-        setPan({ x: session.originX + (event.clientX - session.startX), y: session.originY + (event.clientY - session.startY) })
+        setPan(clampPan(session.originX + event.clientX - session.startX, session.originY + event.clientY - session.startY))
       }}
       onPointerUp={event => {
         if (dragState.current?.pointerId === event.pointerId) {
@@ -285,15 +327,18 @@ function GlanceImageViewer({ src, name, zoom, onZoomChange, onSwipePrev, onSwipe
           setDragging(false)
         }
       }}
-      onPointerCancel={() => {
-        dragState.current = null
-        setDragging(false)
-      }}
+      onPointerCancel={cancelGesture}
       onDoubleClick={() => onZoomChange(zoom > 1.1 ? 1 : 2.2)}>
-      <img src={src} alt={name} draggable={false}
-        style={{ transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})` }} />
+      {failed
+        ? <p className="glance-status error" role="alert">图片无法预览，请下载原文件查看。</p>
+        : <img ref={image} src={src} alt={name} draggable={false} onError={() => setFailed(true)}
+          style={{ transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})` }} />}
     </div>
   )
+}
+
+function clampImageZoom(value: number) {
+  return Math.max(0.5, Math.min(4, Number(value.toFixed(2))))
 }
 
 function GlancePdfViewer({ assetId, zoom, onLoaded }: {
@@ -357,6 +402,7 @@ function GlancePdfPage({ pdf, pageNumber, zoom }: { pdf: PDFDocumentProxy, pageN
   const hostRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [visible, setVisible] = useState(pageNumber <= 3)
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     if (visible) return
@@ -377,10 +423,14 @@ function GlancePdfPage({ pdf, pageNumber, zoom }: { pdf: PDFDocumentProxy, pageN
 
   useEffect(() => {
     if (!visible) return
+    setFailed(false)
     let cancelled = false
     let renderTask: { cancel: () => void, promise: Promise<void> } | null = null
     void pdf.getPage(pageNumber).then(async page => {
-      if (cancelled) return
+      if (cancelled) {
+        page.cleanup()
+        return
+      }
       const canvas = canvasRef.current
       if (!canvas) return
       const base = page.getViewport({ scale: 1 })
@@ -392,14 +442,14 @@ function GlancePdfPage({ pdf, pageNumber, zoom }: { pdf: PDFDocumentProxy, pageN
       canvas.height = Math.max(1, Math.round(viewport.height))
       canvas.style.width = `${Math.round(cssWidth)}px`
       canvas.style.height = `${Math.round((base.height / base.width) * cssWidth)}px`
-      renderTask = page.render({ canvas, viewport, background: '#ffffff' })
       try {
+        renderTask = page.render({ canvas, viewport, background: '#ffffff' })
         await renderTask.promise
-      } catch {
-        // Cancellation on zoom change or unmount.
       } finally {
         page.cleanup()
       }
+    }).catch(() => {
+      if (!cancelled) setFailed(true)
     })
     return () => {
       cancelled = true
@@ -409,7 +459,8 @@ function GlancePdfPage({ pdf, pageNumber, zoom }: { pdf: PDFDocumentProxy, pageN
 
   return (
     <div className="glance-pdf-page" ref={hostRef}>
-      <canvas ref={canvasRef} aria-label={`第 ${pageNumber} 页`} />
+      <canvas ref={canvasRef} hidden={failed} aria-label={`第 ${pageNumber} 页`} />
+      {failed && <p className="glance-status error" role="alert">第 {pageNumber} 页无法预览。</p>}
       <span className="glance-pdf-page-num">{pageNumber}</span>
     </div>
   )
@@ -475,7 +526,7 @@ function GlanceTextViewer({ assetId, isMarkdown }: { assetId: string, isMarkdown
           }).catch(() => {})
         }}>
           {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-          {copied ? '已复制' : '复制全文'}
+          {copied ? '已复制' : data.truncated ? '复制预览内容' : '复制全文'}
         </button>
       </div>
       {data.renderedHtml

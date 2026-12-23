@@ -1,6 +1,6 @@
 import type { DropWithAsset } from '@edgeless/shared'
 import { expect, it } from 'vitest'
-import { emptyDrops, mergeDropEvent, replaceDropSnapshot } from './drop-state'
+import { emptyDrops, mergeDropEvent, needsDropReconciliation, replaceDropSnapshot } from './drop-state'
 
 function textDrop(seq: number): DropWithAsset {
   return {
@@ -34,4 +34,16 @@ it('删除事件阻止迟到的 HTTP 更新和快照恢复已删除条目', () =
   const refreshed = replaceDropSnapshot(deleted, { items: [textDrop(5), lateDrop], latestSeq: 5 })
   expect(refreshed.items).toEqual([textDrop(5)])
   expect(mergeDropEvent(refreshed, { type: 'drop.upsert', drop: lateDrop })).toBe(refreshed)
+})
+
+it('reconciles a missing sequence after its tombstone is evicted', () => {
+  let state = emptyDrops
+  for (let seq = 1; seq <= 2049; seq++) state = mergeDropEvent(state, { type: 'drop.deleted', seq })
+  expect(state.deletedSeqs).toHaveLength(2048)
+  expect(needsDropReconciliation(state, 1)).toBe(true)
+  expect(needsDropReconciliation(state, 2049)).toBe(false)
+  expect(needsDropReconciliation(state, 2050)).toBe(false)
+  const older = replaceDropSnapshot(state, { items: [], latestSeq: 1 })
+  expect(older.latestSeq).toBe(2049)
+  expect(needsDropReconciliation(older, 2049)).toBe(false)
 })

@@ -106,7 +106,11 @@ export async function buildApp(options: AppOptions = {}) {
       }
     }, 60 * 60 * 1000).unref()
     app.addHook('onClose', async () => clearInterval(cleanup))
-    app.get('/healthz', async (): Promise<HealthzResponse> => ({ ok: true, version, uptime: process.uptime() }))
+    app.get('/healthz', async (_request, reply): Promise<HealthzResponse> => {
+      reply.header('Access-Control-Allow-Origin', '*')
+      reply.header('Cache-Control', 'no-store')
+      return { ok: true, version, uptime: process.uptime() }
+    })
     registerAuth(app, sockets)
     registerImages(app)
     app.decorate('persistDirtyRooms', () => sync.persistAllDirty())

@@ -6,6 +6,7 @@ import { api, onUnauthorized } from './api'
 import { openAuthChannel } from './auth-channel'
 import { registerShareTarget } from './features/pwa/share-target'
 import { syncAndroidSystemInsets } from './lib/android-native'
+import { clearDocumentPreviewCache } from './lib/document-preview'
 import { Login } from './login'
 import { Shell } from './shell'
 import './styles.css'
@@ -26,6 +27,7 @@ export function App() {
   })
 
   const clearSession = useCallback(() => {
+    clearDocumentPreviewCache()
     void queryClient.cancelQueries({ queryKey: authKey })
     queryClient.setQueryData(authKey, null)
   }, [queryClient])

@@ -70,9 +70,12 @@ export function Gallery() {
   const [selecting, setSelecting] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [previewId, setPreviewId] = useState<string | null>(null)
+  const previewIdRef = useRef(previewId)
+  const deleteInFlight = useRef(false)
   const [confirmDelete, setConfirmDelete] = useState<Asset[] | null>(null)
   const [pendingDelete, setPendingDelete] = useState<{ assets: { asset: Asset; refCount: number }[] } | null>(null)
   const [feedback, setFeedback] = useState<{ message: string; error: boolean } | null>(null)
+  const [previewFeedback, setPreviewFeedback] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
   const [swipingSelect, setSwipingSelect] = useState(false)
@@ -103,8 +106,11 @@ export function Gallery() {
   const report = (message: string, error = false) => setFeedback({ message, error })
 
   const items = assets.data?.items ?? []
+  const hasItems = items.length > 0
   const itemsRef = useRef(items)
   itemsRef.current = items
+  const offsetRef = useRef(offset)
+  offsetRef.current = offset
   const visibleIds = new Set(items.map(item => item.id))
   const activeSelectedIds = selectedIds.filter(id => visibleIds.has(id))
   const selectedSet = new Set(activeSelectedIds)
@@ -117,6 +123,16 @@ export function Gallery() {
   const previewIndex = previewId ? items.findIndex(item => item.id === previewId) : -1
   const previewAsset = previewIndex >= 0 ? items[previewIndex]! : null
 
+  function showPreview(id: string | null) {
+    previewIdRef.current = id
+    setPreviewId(id)
+    setPreviewFeedback(null)
+  }
+
+  useEffect(() => {
+    if (assets.data && previewId && !previewAsset && previewIdRef.current === previewId) showPreview(null)
+  }, [assets.data, previewAsset, previewId])
+
   function clearPressTimer() {
     if (pressSession.current?.timer) {
       clearTimeout(pressSession.current.timer)
@@ -124,12 +140,43 @@ export function Gallery() {
     }
   }
 
-  useEffect(() => () => clearPressTimer(), [])
+  useEffect(() => {
+    function finish(event: PointerEvent) {
+      if (pressSession.current?.pointerId !== event.pointerId) return
+      if (event.type === 'pointercancel') suppressClickId.current = null
+      clearPressTimer()
+      pressSession.current = null
+      setSwipingSelect(false)
+    }
+    function resetClick() {
+      if (!pressSession.current) suppressClickId.current = null
+    }
+    window.addEventListener('pointerdown', resetClick, true)
+    window.addEventListener('pointerup', finish, true)
+    window.addEventListener('pointercancel', finish, true)
+    return () => {
+      clearPressTimer()
+      window.removeEventListener('pointerdown', resetClick, true)
+      window.removeEventListener('pointerup', finish, true)
+      window.removeEventListener('pointercancel', finish, true)
+    }
+  }, [])
+
+  const gridRef = useRef<HTMLUListElement>(null)
+  useEffect(() => {
+    const grid = gridRef.current
+    if (!grid) return
+    function preserveSweep(event: TouchEvent) {
+      if (pressSession.current?.swipeActive && event.cancelable) event.preventDefault()
+    }
+    grid.addEventListener('touchmove', preserveSweep, { passive: false })
+    return () => grid.removeEventListener('touchmove', preserveSweep)
+  }, [hasItems])
 
   // Keyboard shortcuts for native desktop photo album ergonomics.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (previewId || confirmDelete || pendingDelete) return
+      if (event.defaultPrevented || previewAsset || confirmDelete || pendingDelete) return
       const target = event.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
       if (event.key === 'Escape' && selecting) {
@@ -151,7 +198,7 @@ export function Gallery() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [busy, confirmDelete, items, pendingDelete, previewId, selectedAssets, selecting])
+  }, [busy, confirmDelete, items, pendingDelete, previewAsset, selectedAssets, selecting])
 
   function updateZoomLevel(next: number) {
     const clamped = Math.max(minZoomLevel, Math.min(maxZoomLevel, Math.round(next)))
@@ -199,6 +246,7 @@ export function Gallery() {
   }
 
   function handleTilePointerDown(event: ReactPointerEvent<HTMLElement>, assetId: string, index: number) {
+    if (pressSession.current) return
     if (event.button !== 0 && event.pointerType === 'mouse') return
     if ((event.target as HTMLElement).closest('.gallery-quick-copy')) return
     clearPressTimer()
@@ -266,24 +314,19 @@ export function Gallery() {
     }
   }
 
-  function finishPressSession() {
-    clearPressTimer()
-    if (pressSession.current?.swipeActive) {
-      setSwipingSelect(false)
-    }
-    pressSession.current = null
+  function shouldSuppressClick(event: ReactMouseEvent, assetId: string) {
+    if (event.detail === 0 || suppressClickId.current !== assetId) return false
+    suppressClickId.current = null
+    return true
   }
 
   function handleTileClick(event: ReactMouseEvent<HTMLButtonElement>, asset: Asset) {
-    if (suppressClickId.current === asset.id) {
-      suppressClickId.current = null
-      return
-    }
+    if (shouldSuppressClick(event, asset.id)) return
     if (selecting || event.shiftKey) {
       toggleSelect(asset.id, event.shiftKey)
       return
     }
-    setPreviewId(asset.id)
+    showPreview(asset.id)
   }
 
   async function upload(files: File[]) {
@@ -333,6 +376,7 @@ export function Gallery() {
 
   async function changeAsset(asset: Asset, rotateSlug: boolean) {
     setBusy(asset.id)
+    setPreviewFeedback(null)
     try {
       const updated = await api.updateAsset(asset.id, rotateSlug
         ? { rotateSlug: true } : { visibility: asset.visibility === 'public' ? 'private' : 'public' })
@@ -340,15 +384,19 @@ export function Gallery() {
       await client.invalidateQueries({ queryKey: assetsKey })
       report(rotateSlug ? '已更新外链，原链接已失效。' : updated.visibility === 'public' ? '已设为公开' : '已设为私有')
     } catch {
-      report('更新文件失败，请重试。', true)
+      const message = '更新文件失败，请重试。'
+      if (previewIdRef.current === asset.id) setPreviewFeedback(message)
+      else report(message, true)
     } finally {
       setBusy(null)
     }
   }
 
   async function removeAssets(targets: Asset[], force = false) {
-    if (!targets.length) return
+    if (!targets.length || deleteInFlight.current) return
+    deleteInFlight.current = true
     setConfirmDelete(null)
+    setPendingDelete(null)
     setBusy(targets.length === 1 ? targets[0]!.id : 'batch-delete')
     let deleted = 0
     let failed = 0
@@ -364,7 +412,8 @@ export function Gallery() {
         } catch (error) {
           const details = error instanceof HttpError && error.status === 409 && error.error?.code === 'ASSET_IN_USE'
             ? error.error.details : null
-          if (!force && details && typeof details === 'object' && 'refCount' in details && typeof details.refCount === 'number') {
+          if (!force && details && typeof details === 'object' && 'refCount' in details &&
+              typeof details.refCount === 'number' && Number.isInteger(details.refCount) && details.refCount > 0) {
             inUse.push({ asset, refCount: details.refCount })
           } else {
             failed++
@@ -372,17 +421,15 @@ export function Gallery() {
         }
       }
       if (deletedIds.size > 0) {
-        if (previewId && deletedIds.has(previewId)) {
-          const remaining = items.filter(item => !deletedIds.has(item.id))
-          if (remaining.length === 0) {
-            setPreviewId(null)
-          } else {
-            const nextIndex = Math.min(Math.max(previewIndex, 0), remaining.length - 1)
-            setPreviewId(remaining[nextIndex]!.id)
-          }
+        const currentItems = itemsRef.current
+        const currentPreviewId = previewIdRef.current
+        const remaining = currentItems.filter(item => !deletedIds.has(item.id))
+        if (currentPreviewId && deletedIds.has(currentPreviewId)) {
+          const index = currentItems.findIndex(item => item.id === currentPreviewId)
+          showPreview(remaining[Math.min(index, remaining.length - 1)]?.id ?? null)
         }
         setSelectedIds(current => current.filter(id => !deletedIds.has(id)))
-        if (items.length <= deletedIds.size && offset > 0) {
+        if (currentItems.length > 0 && remaining.length === 0 && offset > 0 && offsetRef.current === offset) {
           setOffset(Math.max(0, offset - pageSize))
         }
         await client.invalidateQueries({ queryKey: assetsKey })
@@ -391,7 +438,7 @@ export function Gallery() {
         setPendingDelete({ assets: inUse })
       } else {
         setPendingDelete(null)
-        if (selecting && failed === 0 && activeSelectedIds.every(id => deletedIds.has(id))) {
+        if (selecting && failed === 0 && [...selectedSetRef.current].every(id => deletedIds.has(id))) {
           exitSelection()
         }
       }
@@ -403,16 +450,23 @@ export function Gallery() {
         report(parts.join('，'), failed > 0)
       }
     } finally {
+      deleteInFlight.current = false
       setBusy(null)
     }
   }
 
-  async function copy(value: string, label = '已复制') {
+  async function copy(value: string, label = '已复制', previewAssetId?: string) {
+    if (previewAssetId) setPreviewFeedback(null)
     try { await navigator.clipboard.writeText(value); report(label) }
-    catch { report('复制失败，请检查浏览器的剪贴板权限。', true) }
+    catch {
+      const message = '复制失败，请检查浏览器的剪贴板权限。'
+      if (previewAssetId && previewIdRef.current === previewAssetId) setPreviewFeedback(message)
+      else report(message, true)
+    }
   }
 
   const data = assets.data
+  const hasNextPage = data?.hasMore ?? (data?.items.length === pageSize)
   const confirmBytes = confirmDelete?.reduce((sum, asset) => sum + asset.size, 0) ?? 0
   const previewUrl = previewAsset && data ? publicAssetUrl(previewAsset, data.publicImageOrigin) : null
   const previewRawUrl = previewAsset && data && previewUrl ? publicAssetUrl(previewAsset, data.publicImageOrigin, 'raw') : null
@@ -498,7 +552,7 @@ export function Gallery() {
       </div>}
 
       {data && data.items.length > 0 && (
-        <ul className="gallery-grid" data-compact={compactGrid ? 'true' : undefined}
+        <ul ref={gridRef} className="gallery-grid" data-compact={compactGrid ? 'true' : undefined}
           data-zoom-level={zoomLevel}
           data-swiping={swipingSelect ? 'true' : undefined}
           style={{
@@ -506,9 +560,7 @@ export function Gallery() {
             '--gallery-cols-tablet': String(zoomPreset.tablet),
             '--gallery-cols-desktop': String(zoomPreset.desktop),
           } as CSSProperties}
-          onPointerMove={handleGridPointerMove}
-          onPointerUp={finishPressSession}
-          onPointerCancel={finishPressSession}>
+          onPointerMove={handleGridPointerMove}>
           {data.items.map((asset, index) => {
             const image = asset.mime.startsWith('image/')
             const Icon = fileIcon(asset.mime)
@@ -529,7 +581,7 @@ export function Gallery() {
                     data-visible={selecting || checked ? 'true' : undefined}
                     onClick={event => {
                       event.stopPropagation()
-                      toggleSelect(asset.id, event.shiftKey)
+                      if (!shouldSuppressClick(event, asset.id)) toggleSelect(asset.id, event.shiftKey)
                     }}>
                     {checked && <Check size={13} strokeWidth={3} aria-hidden="true" />}
                   </button>
@@ -578,9 +630,9 @@ export function Gallery() {
         </ul>
       )}
 
-      {(offset > 0 || data?.items.length === pageSize) && <nav className="item-actions" aria-label="图库分页">
+      {(offset > 0 || hasNextPage) && <nav className="item-actions" aria-label="图库分页">
         <button className="button" disabled={offset === 0} onClick={() => { setOffset(value => value - pageSize); exitSelection() }}>上一页</button>
-        <button className="button" disabled={data?.items.length !== pageSize} onClick={() => { setOffset(value => value + pageSize); exitSelection() }}>下一页</button>
+        <button className="button" disabled={!hasNextPage} onClick={() => { setOffset(value => value + pageSize); exitSelection() }}>下一页</button>
       </nav>}
 
       {selecting && (
@@ -613,9 +665,10 @@ export function Gallery() {
           mime={previewAsset.mime}
           size={previewAsset.size}
           indexLabel={`${previewIndex + 1} / ${items.length}`}
-          onPrev={previewIndex > 0 ? () => setPreviewId(items[previewIndex - 1]!.id) : undefined}
-          onNext={previewIndex < items.length - 1 ? () => setPreviewId(items[previewIndex + 1]!.id) : undefined}
-          onClose={() => setPreviewId(null)}
+          disableNavigation={confirmDelete !== null || pendingDelete !== null}
+          onPrev={previewIndex > 0 ? () => showPreview(items[previewIndex - 1]!.id) : undefined}
+          onNext={previewIndex < items.length - 1 ? () => showPreview(items[previewIndex + 1]!.id) : undefined}
+          onClose={() => showPreview(null)}
           footer={(
             <>
               <div className="gallery-lightbox-actions">
@@ -626,15 +679,15 @@ export function Gallery() {
                 </button>
                 {previewUrl && (
                   <>
-                    <button type="button" className="button" onClick={() => void copy(previewUrl, '已复制公开外链')}>
+                    <button type="button" className="button" onClick={() => void copy(previewUrl, '已复制公开外链', previewAsset.id)}>
                       <Link2 size={14} aria-hidden="true" />复制外链
                     </button>
                     <button type="button" className="button"
-                      onClick={() => void copy(assetMarkdown(previewAsset.originalName, previewUrl, previewAsset.mime.startsWith('image/')), '已复制 Markdown')}>
+                      onClick={() => void copy(assetMarkdown(previewAsset.originalName, previewUrl, previewAsset.mime.startsWith('image/')), '已复制 Markdown', previewAsset.id)}>
                       <Copy size={14} aria-hidden="true" />Markdown
                     </button>
                     {previewRawUrl && (
-                      <button type="button" className="button" onClick={() => void copy(previewRawUrl, '已复制原文件链接')}>
+                      <button type="button" className="button" onClick={() => void copy(previewRawUrl, '已复制原文件链接', previewAsset.id)}>
                         原文件链接
                       </button>
                     )}
@@ -654,6 +707,7 @@ export function Gallery() {
                   <Trash2 size={14} aria-hidden="true" />删除
                 </button>
               </div>
+              {previewFeedback && <div className="gallery-lightbox-error error" role="alert">{previewFeedback}</div>}
             </>
           )}
         />

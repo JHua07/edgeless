@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.DownloadManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -23,6 +24,7 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.content.FileProvider;
+import androidx.core.content.pm.PackageInfoCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -56,6 +58,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
@@ -87,8 +90,12 @@ public class MainActivity extends BridgeActivity {
     private volatile float insetBottomCss;
     private volatile float insetLeftCss;
     private volatile float insetRightCss;
-    private volatile boolean updateDownloading;
+    private static final AtomicBoolean UPDATE_BUSY = new AtomicBoolean();
+    private static final String STATE_PENDING_APK = "pendingInstallApk";
+    private static final String STATE_INSTALLER_OPEN = "updateInstallerOpen";
     private File pendingInstallApk;
+    private boolean updateInstallerOpen;
+    private Consumer<String> updateReply;
     private Consumer<Boolean> pendingStorageRequest;
     private final ActivityResultLauncher<String> requestStorage = registerForActivityResult(
             new ActivityResultContracts.RequestPermission(), granted -> {
@@ -100,22 +107,34 @@ public class MainActivity extends BridgeActivity {
             new ActivityResultContracts.StartActivityForResult(), result -> {
                 File apk = pendingInstallApk;
                 pendingInstallApk = null;
-                if (destroyed || apk == null || !apk.exists()) return;
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls()) {
+                if (destroyed || apk == null) return;
+                if (apk.exists() && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                        getPackageManager().canRequestPackageInstalls())) {
                     launchApkInstaller(apk);
                 } else {
-                    showToast("未授予「安装未知应用」权限，请授权后重试。");
+                    finishUpdateHandoff("未授予「安装未知应用」权限，请授权后重试。");
                 }
+            });
+    private final ActivityResultLauncher<Intent> requestApkInstall = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), result -> {
+                updateInstallerOpen = false;
+                UPDATE_BUSY.set(false);
             });
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        if (savedInstanceState != null) {
+            String apk = savedInstanceState.getString(STATE_PENDING_APK);
+            if (apk != null) pendingInstallApk = new File(apk);
+            updateInstallerOpen = savedInstanceState.getBoolean(STATE_INSTALLER_OPEN);
+            if (pendingInstallApk != null || updateInstallerOpen) UPDATE_BUSY.set(true);
+        }
         shares = new ShareLedger(this);
         exports = new ExportSessions(this);
         ioExecutor.execute(() -> {
             try {
                 shares.prune();
-                AppUpdater.pruneOldUpdates(getCacheDir());
+                if (!UPDATE_BUSY.get()) AppUpdater.pruneOldUpdates(getCacheDir());
             } catch (Exception e) {
                 Log.w(TAG, "Could not load and prune startup caches.");
             }
@@ -268,11 +287,20 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (pendingInstallApk != null) outState.putString(STATE_PENDING_APK, pendingInstallApk.getAbsolutePath());
+        outState.putBoolean(STATE_INSTALLER_OPEN, updateInstallerOpen);
+    }
+
+    @Override
     public void onDestroy() {
         destroyed = true;
         activeReplyProxy = null;
         pendingBackId = null;
         mainHandler.removeCallbacksAndMessages(null);
+        updateReply = null;
+        if (isFinishing() && (pendingInstallApk != null || updateInstallerOpen)) UPDATE_BUSY.set(false);
         WebView webView = webView();
         if (listenerAttached && webView != null) WebViewCompat.removeWebMessageListener(webView, BRIDGE_NAME);
         ioExecutor.execute(exports::abortAll);
@@ -358,6 +386,10 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void dispatchRequest(String action, JSONObject request, JavaScriptReplyProxy replyProxy, String reqId) {
+        if ("installAppUpdate".equals(action)) {
+            beginAppUpdate(request, replyProxy, reqId);
+            return;
+        }
         ioExecutor.execute(() -> {
             if (destroyed) return;
             try {
@@ -370,6 +402,53 @@ public class MainActivity extends BridgeActivity {
                 mainHandler.post(() -> reply(replyProxy, reqId, null, "Native file operation failed."));
             }
         });
+    }
+
+    private void beginAppUpdate(JSONObject request, JavaScriptReplyProxy proxy, String reqId) {
+        if (!UPDATE_BUSY.compareAndSet(false, true)) {
+            reply(proxy, reqId, null, "正在处理更新，请稍候。");
+            return;
+        }
+        updateReply = error -> {
+            JSONObject result = null;
+            if (error == null) {
+                result = new JSONObject();
+                try {
+                    result.put("started", true);
+                } catch (JSONException impossible) {
+                    throw new IllegalStateException(impossible);
+                }
+            }
+            reply(proxy, reqId, result, error);
+        };
+        ioExecutor.execute(() -> {
+            if (destroyed) {
+                UPDATE_BUSY.set(false);
+                return;
+            }
+            try {
+                File apk = AppUpdater.downloadApk(getCacheDir(), requiredString(request, "downloadUrl"),
+                        BuildConfig.VERSION_NAME, this::validateUpdateArchive,
+                        (percent, downloaded, total) ->
+                                mainHandler.post(() -> sendUpdateProgress(reqId, percent, downloaded, total)));
+                runOnUiThread(() -> startApkInstallFlow(apk));
+            } catch (Exception e) {
+                String msg = e.getMessage();
+                String error = msg != null && msg.codePoints().anyMatch(cp -> cp >= 0x4E00 && cp <= 0x9FFF)
+                        ? msg : "下载更新包失败，请检查网络后重试。";
+                runOnUiThread(() -> finishUpdateHandoff(error));
+            }
+        });
+    }
+
+    private void validateUpdateArchive(File apk) {
+        PackageInfo archive = getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(), 0);
+        if (archive == null || !getPackageName().equals(archive.packageName)) {
+            throw new IllegalArgumentException("下载文件不是有效的 Edgeless 安装包。");
+        }
+        if (PackageInfoCompat.getLongVersionCode(archive) <= BuildConfig.VERSION_CODE) {
+            throw new IllegalArgumentException("安装包版本未高于当前版本。");
+        }
     }
 
     private JSONObject handleSetupRequest(String action, JSONObject request) throws Exception {
@@ -522,32 +601,6 @@ public class MainActivity extends BridgeActivity {
                                     ? msg
                                     : "无法连接 GitHub 检查更新，请检查网络后重试。");
                 }
-            case "installAppUpdate": {
-                if (updateDownloading) {
-                    throw new IllegalArgumentException("正在下载更新包，请稍候。");
-                }
-                String downloadUrl = requiredString(request, "downloadUrl");
-                updateDownloading = true;
-                try {
-                    File apk = AppUpdater.downloadApk(
-                            getCacheDir(),
-                            downloadUrl,
-                            BuildConfig.VERSION_NAME,
-                            (percent, downloaded, total) -> mainHandler.post(() -> sendUpdateProgress(percent, downloaded, total)));
-                    mainHandler.post(() -> startApkInstallFlow(apk));
-                    return new JSONObject().put("started", true);
-                } catch (IllegalArgumentException e) {
-                    throw e;
-                } catch (Exception e) {
-                    String msg = e.getMessage();
-                    throw new IllegalArgumentException(
-                            msg != null && !msg.isEmpty() && msg.codePoints().anyMatch(cp -> cp >= 0x4E00 && cp <= 0x9FFF)
-                                    ? msg
-                                    : "下载更新包失败，请检查网络后重试。");
-                } finally {
-                    updateDownloading = false;
-                }
-            }
             case "openExternalUrl": {
                 String url = requiredString(request, "url");
                 if (!url.startsWith("https://github.com/JHua07/edgeless")) {
@@ -642,12 +695,13 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private void sendUpdateProgress(int percent, long downloadedBytes, long totalBytes) {
+    private void sendUpdateProgress(String reqId, int percent, long downloadedBytes, long totalBytes) {
         JavaScriptReplyProxy proxy = activeReplyProxy;
         if (destroyed || proxy == null) return;
         try {
             JSONObject message = new JSONObject()
                     .put("event", "update-progress")
+                    .put("reqId", reqId)
                     .put("percent", percent)
                     .put("downloadedBytes", downloadedBytes)
                     .put("totalBytes", totalBytes);
@@ -658,7 +712,10 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void startApkInstallFlow(File apk) {
-        if (destroyed || !apk.exists()) return;
+        if (destroyed || !apk.exists()) {
+            finishUpdateHandoff("更新包已不可用，请重试。");
+            return;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
             pendingInstallApk = apk;
             showToast("请先开启「允许安装未知应用」权限");
@@ -669,7 +726,7 @@ public class MainActivity extends BridgeActivity {
                 requestInstallPermission.launch(intent);
             } catch (RuntimeException e) {
                 pendingInstallApk = null;
-                showToast("无法打开安装权限设置，请手动开启后重试。");
+                finishUpdateHandoff("无法打开安装权限设置，请手动开启后重试。");
             }
             return;
         }
@@ -677,17 +734,28 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void launchApkInstaller(File apk) {
-        if (destroyed || !apk.exists()) return;
         try {
             Uri apkUri = FileProvider.getUriForFile(this, BuildConfig.APPLICATION_ID + ".fileprovider", apk);
             Intent intent = new Intent(Intent.ACTION_VIEW);
             intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(intent);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            intent.putExtra(Intent.EXTRA_RETURN_RESULT, true);
+            updateInstallerOpen = true;
+            requestApkInstall.launch(intent);
+            finishUpdateHandoff(null);
         } catch (RuntimeException e) {
+            updateInstallerOpen = false;
             Log.w(TAG, "Could not launch system package installer.");
-            showToast("无法启动系统安装器，请重试。");
+            finishUpdateHandoff("无法启动系统安装器，请重试。");
         }
+    }
+
+    private void finishUpdateHandoff(String error) {
+        if (error != null) UPDATE_BUSY.set(false);
+        Consumer<String> callback = updateReply;
+        updateReply = null;
+        if (callback != null) callback.accept(error);
+        else if (!destroyed && error != null) showToast(error);
     }
 
     private JSONObject currentInsetsJson() throws JSONException {

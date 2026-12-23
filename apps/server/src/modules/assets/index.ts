@@ -45,7 +45,9 @@ export async function registerAssets(app: FastifyInstance, persist: () => void, 
     const file = await readFileField(request)
     if (!file) return fail(reply, 400, 'INVALID_REQUEST', 'Expected a file field')
     const originalName = file.filename
-    const asset = await ingestAssetBuffer(app, file.bytes, originalName, { defaultVisibility: 'public' })
+    const asset = await ingestAssetBuffer(app, file.bytes, originalName, {
+      defaultVisibility: 'public', onPromoted: drops.assetUpdated,
+    })
     if (!asset) return fail(reply, 400, 'INVALID_IMAGE', 'Invalid image data')
     const { id, width, height, size, mime, deduplicated } = asset
     const publicSlug = asset.publicSlug!
@@ -65,13 +67,13 @@ export async function registerAssets(app: FastifyInstance, persist: () => void, 
     const items = app.db.select(assetMetadata).from(assets).where(and(
       visibility && visibility !== 'all' ? eq(assets.visibility, visibility) : undefined,
       kind === 'image' ? like(assets.mime, 'image/%') : kind === 'file' ? notLike(assets.mime, 'image/%') : undefined,
-    )).orderBy(desc(assets.createdAt), desc(assets.id)).limit(limit).offset(offset).all()
+    )).orderBy(desc(assets.createdAt), desc(assets.id)).limit(limit + 1).offset(offset).all()
     const stats = app.db.$client.prepare(
       "SELECT count(*) totalCount, count(*) FILTER (WHERE visibility='public') publicCount, " +
       "count(*) FILTER (WHERE visibility='private') privateCount, coalesce(sum(size),0) totalBytes FROM assets"
     ).get() as AssetListResponse['stats']
     const publicImageOrigin = app.env.IMG_DOMAIN ? 'https://' + app.env.IMG_DOMAIN : null
-    return { items, stats, publicImageOrigin } satisfies AssetListResponse
+    return { items: items.slice(0, limit), hasMore: items.length > limit, stats, publicImageOrigin } satisfies AssetListResponse
   })
 
   app.patch<IdRoute>('/api/assets/:id', auth, async (request, reply) => {

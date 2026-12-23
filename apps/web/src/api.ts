@@ -321,6 +321,8 @@ export const api = {
   },
   initDrop: (body: DropInitRequest): Promise<DropInitResponse> =>
     read('/api/drops/init', dropInitResponseSchema, json(dropInitRequestSchema.parse(body))),
+  drop: (seq: number, signal?: AbortSignal): Promise<DropWithAsset> =>
+    read(`/api/drops/${seq}`, dropWithAssetSchema, { signal }),
   uploadDropFile,
   failDrop: (seq: number): Promise<DropWithAsset> =>
     read(`/api/drops/${seq}/fail`, dropWithAssetSchema, { method: 'POST' }),

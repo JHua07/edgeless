@@ -11,6 +11,7 @@ declare global {
 
 export type AndroidUpdateProgress = {
   event: 'update-progress'
+  reqId?: string
   percent: number
   downloadedBytes: number
   totalBytes: number
@@ -47,7 +48,7 @@ type NativeEvent =
   | { event: 'back-pressed'; reqId: string }
   | AndroidUpdateProgress
 
-type Pending = { resolve: (data: unknown) => void; reject: (error: Error) => void }
+type Pending = { action: string; resolve: (data: unknown) => void; reject: (error: Error) => void }
 type Connection = {
   pending: Map<string, Pending>
   listeners: Set<(event: NativeEvent) => void>
@@ -77,6 +78,8 @@ function connect(bridge: NativeBridge) {
       return
     }
     if (!message || typeof message !== 'object') return
+    if (message.event === 'update-progress' && typeof message.reqId === 'string' &&
+        connection.pending.get(message.reqId)?.action !== 'installAppUpdate') return
     if (
       message.event === 'share-ready'
       || (message.event === 'back-pressed' && typeof message.reqId === 'string')
@@ -116,6 +119,7 @@ export async function requestAndroid<T>(
       reject(new Error('Android 请求超时。'))
     }, timeoutMs)
     pending.set(reqId, {
+      action,
       resolve: data => { finish(); resolve(data as T) },
       reject: error => { finish(); reject(error) },
     })

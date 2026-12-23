@@ -52,6 +52,12 @@ const docxCache = new Map<string, Promise<DocxPreviewData>>()
 const textCache = new Map<string, Promise<TextPreviewData>>()
 const maxCacheEntries = 64
 
+export function clearDocumentPreviewCache() {
+  pdfThumbCache.clear()
+  docxCache.clear()
+  textCache.clear()
+}
+
 function remember<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> {
   const cached = cache.get(key)
   if (cached) return cached
@@ -60,7 +66,7 @@ function remember<T>(cache: Map<string, Promise<T>>, key: string, load: () => Pr
     if (oldest !== undefined) cache.delete(oldest)
   }
   const promise = load().catch(error => {
-    cache.delete(key)
+    if (cache.get(key) === promise) cache.delete(key)
     throw error
   })
   cache.set(key, promise)
@@ -223,10 +229,28 @@ export function loadTextPreview(assetId: string): Promise<TextPreviewData> {
   return remember(textCache, assetId, async () => {
     const response = await fetch(api.assetContentUrl(assetId, 'raw'), { credentials: 'include' })
     if (!response.ok) throw new Error('无法读取文件内容')
-    const buffer = await response.arrayBuffer()
-    const truncated = buffer.byteLength > maxPreviewTextBytes
-    const slice = truncated ? buffer.slice(0, maxPreviewTextBytes) : buffer
-    const text = new TextDecoder('utf-8', { fatal: false }).decode(slice)
+    const reader = response.body?.getReader()
+    if (!reader) return { text: '', excerpt: '', truncated: false }
+    const decoder = new TextDecoder()
+    let text = ''
+    let remaining = maxPreviewTextBytes
+    let truncated = false
+    try {
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done) break
+        text += decoder.decode(value.subarray(0, remaining), { stream: true })
+        if (value.byteLength > remaining) {
+          truncated = true
+          await reader.cancel().catch(() => {})
+          break
+        }
+        remaining -= value.byteLength
+      }
+      if (!truncated) text += decoder.decode()
+    } finally {
+      reader.releaseLock()
+    }
     return { text, excerpt: makeExcerpt(text), truncated }
   })
 }

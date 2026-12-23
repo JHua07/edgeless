@@ -194,6 +194,10 @@ describe('Gallery album interactions', () => {
       ;(check3.props.onClick as (event: { stopPropagation: () => void; shiftKey: boolean }) => void)({ stopPropagation: () => {}, shiftKey: true })
       tree = harness.render()
       expect(textContent(tree)).toContain('删除 (3)')
+      for (const listener of listeners.get('keydown') ?? []) {
+        listener({ key: 'Escape', target: null, defaultPrevented: true, preventDefault: vi.fn() })
+      }
+      expect(textContent(harness.render())).toContain('删除 (3)')
 
       // Press Delete key to open album delete confirmation dialog.
       for (const listener of listeners.get('keydown') ?? []) {
@@ -306,12 +310,56 @@ describe('Gallery album interactions', () => {
       tree = harness.render()
       expect(textContent(tree)).toContain('删除 (3)')
 
-      ;(grid.props.onPointerUp as () => void)()
+      for (const finish of listeners.get('pointerup') ?? []) finish({ type: 'pointerup', pointerId: 7 })
       // Synthetic click right after long-press must be suppressed instead of opening preview.
       const hit1 = findAll(tree, el => el.props['aria-label'] === '取消选中 one.png' && el.props.className === 'gallery-tile-hit')[0]!
-      ;(hit1.props.onClick as (event: { shiftKey: boolean }) => void)({ shiftKey: false })
+      ;(hit1.props.onClick as (event: { detail: number; shiftKey: boolean }) => void)({ detail: 1, shiftKey: false })
       tree = harness.render()
       expect(textContent(tree)).not.toContain('1 / 3')
+      expect(textContent(tree)).toContain('删除 (3)')
+      expect(findAll(tree, el => el.props['data-swiping'] === 'true')).toHaveLength(0)
+    } finally {
+      harness.cleanup()
+    }
+  })
+
+  it('holds navigation under confirmation and accepts only one delayed delete', async () => {
+    queryState.items = [makeAsset('a1', 'one.png'), makeAsset('a2', 'two.png')]
+    let finish!: (response: Response) => void
+    const removal = new Promise<Response>(resolve => { finish = resolve })
+    const remove = vi.spyOn(api, 'deleteAsset').mockReturnValue(removal)
+    const harness = createHarness()
+    const click = (tree: ReactNode, predicate: (el: ReactElement<Record<string, unknown>>) => boolean) =>
+      (findAll(tree, predicate)[0]!.props.onClick as (event: object) => void)
+    try {
+      click(harness.render(), el => el.props['aria-label'] === '预览 one.png')({ detail: 1 })
+      click(harness.render(), el => el.type === 'button' && textContent(el).trim() === '删除')({})
+      const tree = harness.render()
+      expect(findAll(tree, el => el.props['aria-label'] === '下一张')).toHaveLength(0)
+      const approve = click(tree, el => el.type === 'button' && textContent(el).includes('确认删除'))
+      approve({})
+      approve({})
+      expect(remove).toHaveBeenCalledExactlyOnceWith('a1', false)
+      finish(new Response(null, { status: 204 }))
+      await flushAsync()
+    } finally {
+      harness.cleanup()
+    }
+  })
+
+  it('keeps a failed gallery edit visible inside the preview', async () => {
+    queryState.items = [makeAsset('a1', 'one.png')]
+    const update = vi.spyOn(api, 'updateAsset').mockRejectedValue(new Error('QA failure'))
+    const harness = createHarness()
+    try {
+      const tile = findAll(harness.render(), el => el.props['aria-label'] === '预览 one.png')[0]!
+      ;(tile.props.onClick as (event: object) => void)({ detail: 1 })
+      const change = findAll(harness.render(), el => el.type === 'button' && textContent(el).trim() === '设为私有')[0]!
+      ;(change.props.onClick as () => void)()
+      await flushAsync()
+      expect(update).toHaveBeenCalledExactlyOnceWith('a1', { visibility: 'private' })
+      const footer = findAll(harness.render(), el => el.props.className === 'glance-footer')[0]!
+      expect(textContent(footer)).toContain('更新文件失败，请重试。')
     } finally {
       harness.cleanup()
     }

@@ -2,8 +2,10 @@ import { dropWsEventSchema } from '@edgeless/shared'
 import type { DropWsEvent } from '@edgeless/shared'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, isUnauthorized, notifyUnauthorized } from '../../api'
-import { dropFiltersKey, dropsKey, emptyDrops, focusedDropKey, mergeDropEvent, replaceDropSnapshot } from './drop-state'
+import { api, HttpError, isUnauthorized, notifyUnauthorized } from '../../api'
+import {
+  dropFiltersKey, dropsKey, emptyDrops, focusedDropKey, mergeDropEvent, needsDropReconciliation, replaceDropSnapshot,
+} from './drop-state'
 import type { DropsState, FocusedDropState } from './drop-state'
 
 const pageSize = 50
@@ -18,9 +20,13 @@ export function useDropsSync() {
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const pendingEvents = useRef<Map<number, DropWsEvent> | null>(null)
+  const dropReads = useRef(new Map<number, AbortController>())
+  const active = useRef(false)
 
   const applyEvent = useCallback((event: DropWsEvent) => {
     const seq = event.type === 'drop.upsert' ? event.drop.seq : event.seq
+    dropReads.current.get(seq)?.abort()
+    dropReads.current.delete(seq)
     if (client.getQueryData<DropsState>(dropsKey)?.deletedSeqs?.includes(seq)) return
     client.setQueryData<FocusedDropState>(focusedDropKey, state => state?.seq === seq ? {
       seq, drop: event.type === 'drop.upsert' && event.drop.deletedAt === null ? event.drop : null,
@@ -33,7 +39,26 @@ export function useDropsSync() {
     void client.invalidateQueries({ queryKey: dropFiltersKey })
   }, [client])
 
+  const reconcileDrop = useCallback(async (seq: number) => {
+    if (!active.current) return
+    const reads = dropReads.current
+    reads.get(seq)?.abort()
+    const controller = new AbortController()
+    reads.set(seq, controller)
+    try {
+      const drop = await api.drop(seq, controller.signal)
+      if (!controller.signal.aborted) applyEvent({ type: 'drop.upsert', drop })
+    } catch (error) {
+      if (controller.signal.aborted) return
+      if (error instanceof HttpError && error.status === 404) applyEvent({ type: 'drop.deleted', seq })
+      else void client.invalidateQueries({ queryKey: dropFiltersKey })
+    } finally {
+      if (reads.get(seq) === controller) reads.delete(seq)
+    }
+  }, [applyEvent, client])
+
   useEffect(() => {
+    active.current = true
     let socket: WebSocket | undefined
     let request: AbortController | undefined
     let reconnectTimer: number | undefined
@@ -84,7 +109,13 @@ export function useDropsSync() {
       socket.onmessage = event => {
         try {
           const result = dropWsEventSchema.safeParse(JSON.parse(event.data))
-          if (result.success) applyEvent(result.data)
+          if (!result.success) return
+          const update = result.data
+          const current = client.getQueryData<DropsState>(dropsKey) ?? emptyDrops
+          if (update.type === 'drop.upsert' && needsDropReconciliation(current, update.drop.seq)) {
+            // An old unknown sequence may be outside the page or beyond the tombstone limit.
+            void reconcileDrop(update.drop.seq)
+          } else applyEvent(update)
         } catch {
           // A malformed message cannot replace the current feed.
         }
@@ -93,6 +124,7 @@ export function useDropsSync() {
         if (disposed) return
         setConnection('offline')
         if (event.code === 4001) {
+          active.current = false
           request?.abort()
           window.clearTimeout(retryTimer)
           notifyUnauthorized()
@@ -106,6 +138,9 @@ export function useDropsSync() {
     void synchronize()
     connect()
     return () => {
+      active.current = false
+      for (const read of dropReads.current.values()) read.abort()
+      dropReads.current.clear()
       disposed = true
       request?.abort()
       pendingEvents.current = null
@@ -116,7 +151,7 @@ export function useDropsSync() {
         socket.close()
       }
     }
-  }, [applyEvent, attempt, client])
+  }, [applyEvent, attempt, client, reconcileDrop])
 
-  return { items: data.items, deletedSeqs: data.deletedSeqs, applyEvent, connection, loading, failed, retry: () => setAttempt(value => value + 1) }
+  return { items: data.items, deletedSeqs: data.deletedSeqs, applyEvent, reconcileDrop, connection, loading, failed, retry: () => setAttempt(value => value + 1) }
 }

@@ -190,6 +190,7 @@ export const assetListQuerySchema = z.object({
 const count = z.number().int().nonnegative()
 export const assetListResponseSchema = z.object({
   items: z.array(assetSchema),
+  hasMore: z.boolean().optional(),
   stats: z.object({ totalCount: count, publicCount: count, privateCount: count, totalBytes: bytes }),
   publicImageOrigin: z.string().nullable(),
 })

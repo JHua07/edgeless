@@ -51,6 +51,49 @@ it('B05 returns only the caller’s receipt when private bytes already exist', a
     .toEqual([{ original_name: 'confidential.bin', visibility: 'private' }])
 })
 
+it('broadcasts a deduplicated public upload promotion once to subscribed drop clients', async () => {
+  const { upload, token, headers, listen, api } = await fixture()
+  const privateAsset = (await upload('/api/assets', headers, bytes, { filename: 'private.bin' })).json()
+  const { auth: dropAuth } = await token('drops:write')
+  const { auth } = await token('upload:public')
+  const receipt = await upload(drops, { ...dropAuth, ...key }, bytes)
+  expect(receipt.statusCode).toBe(201)
+  const seq = receipt.json().seq
+  const socket = await (await listen())('/ws/drops')
+  const events: unknown[] = []
+  socket.on('message', data => events.push(JSON.parse(data.toString())))
+  const pair = await Promise.all([
+    upload(publicUpload, auth, bytes, { filename: 'first.bin' }),
+    upload(publicUpload, auth, bytes, { filename: 'second.bin' }),
+  ])
+  expect(pair.map(response => response.statusCode)).toEqual([200, 200])
+  const slug = pair[0]!.json().publicSlug
+  expect(pair.map(response => response.json().publicSlug)).toEqual([slug, slug])
+  expect(pair.map(response => response.json().originalName)).toEqual(['first.bin', 'second.bin'])
+  const pong = once(socket, 'pong')
+  socket.ping()
+  await pong
+  const current = (await api('GET', '/api/drops/' + seq)).json()
+  expect(current.asset).toMatchObject({ id: privateAsset.id, visibility: 'public', publicSlug: slug })
+  expect(events).toEqual([{ type: 'drop.upsert', drop: current }])
+})
+
+it('reports the final full filtered page without changing global asset statistics', async () => {
+  const { upload, headers, api } = await fixture()
+  for (const value of ['a', 'b', 'c']) {
+    expect((await upload('/api/assets', headers, Buffer.from(value))).statusCode).toBe(201)
+  }
+  const first = (await api('GET', '/api/assets?kind=file&limit=2')).json()
+  const last = (await api('GET', '/api/assets?kind=file&limit=1&offset=2')).json()
+  expect(first.items).toHaveLength(2)
+  expect(first.hasMore).toBe(true)
+  expect(last.items).toHaveLength(1)
+  expect(last.hasMore).toBe(false)
+  expect(first.items.map((item: { id: string }) => item.id)).not.toContain(last.items[0].id)
+  expect(last.stats).toEqual(first.stats)
+  expect(last.stats.totalCount).toBe(3)
+})
+
 it('B06–B07 replays normalized text once per token without rebroadcasting or accepting conflicts', async () => {
   const { app, token, listen, sql } = await fixture()
   const { auth } = await token('drops:write')

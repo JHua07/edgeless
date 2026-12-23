@@ -10,21 +10,21 @@
 .glance-shell {
   position: fixed;
   z-index: 1201;
-  top: 50%;
-  left: 50%;
+  top: calc(50% + (var(--safe-top, 0px) - var(--safe-bottom, 0px)) / 2);
+  left: calc(50% + (var(--safe-left, 0px) - var(--safe-right, 0px)) / 2);
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  width: min(calc(100vw - 96px), 1060px);
-  height: min(calc(100dvh - 64px), 820px);
+  width: min(calc(100vw - var(--safe-left, 0px) - var(--safe-right, 0px) - 96px), 1060px);
+  height: min(calc(100dvh - var(--safe-top, 0px) - var(--safe-bottom, 0px) - 64px), 820px);
   transform: translate(-50%, -50%);
   outline: none;
   animation: ea-glance-in 240ms var(--ease-spring);
   transition: width 260ms var(--ease-out-expo), height 260ms var(--ease-out-expo);
 }
 .glance-shell[data-expanded=true] {
-  width: min(calc(100vw - 76px), 1440px);
-  height: calc(100dvh - 32px);
+  width: min(calc(100vw - var(--safe-left, 0px) - var(--safe-right, 0px) - 76px), 1440px);
+  height: calc(100dvh - var(--safe-top, 0px) - var(--safe-bottom, 0px) - 32px);
 }
 
 @keyframes ea-glance-in {

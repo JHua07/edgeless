@@ -25,5 +25,12 @@ export function mergeDropEvent(state: DropsState, event: DropWsEvent): DropsStat
 }
 
 export function replaceDropSnapshot(state: DropsState, snapshot: DropListResponse): DropsState {
-  return { ...state, ...snapshot, items: snapshot.items.filter(item => !state.deletedSeqs?.includes(item.seq)) }
+  return {
+    ...state, latestSeq: Math.max(state.latestSeq, snapshot.latestSeq),
+    items: snapshot.items.filter(item => !state.deletedSeqs?.includes(item.seq)),
+  }
+}
+
+export function needsDropReconciliation(state: DropsState, seq: number) {
+  return seq <= state.latestSeq && !state.deletedSeqs?.includes(seq) && !state.items.some(item => item.seq === seq)
 }

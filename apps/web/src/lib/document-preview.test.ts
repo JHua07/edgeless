@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { cardSizeForFile, documentCardSize, fileCardSize } from '../features/canvas/edgeless-file-shape'
 import {
-  classifyDocument, documentBadge, isDocumentCardKind, isGlancePreviewable, sanitizeDocumentHtml,
+  classifyDocument, clearDocumentPreviewCache, documentBadge, isDocumentCardKind, isGlancePreviewable,
+  loadTextPreview, sanitizeDocumentHtml,
 } from './document-preview'
 
 describe('document classification and thumbnail card sizing', () => {
@@ -34,5 +35,33 @@ describe('document classification and thumbnail card sizing', () => {
 
   it('strips markup cleanly when DOMParser is unavailable', () => {
     expect(sanitizeDocumentHtml('<h1>标题</h1><script>alert(1)</script><p>正文</p>')).toBe('标题 alert(1) 正文')
+  })
+
+  it('bounds text reads, omits a split UTF-8 character and clears the cache on session change', async () => {
+    const textLimit = 512 * 1024
+    const encoder = new TextEncoder()
+    const cancel = vi.fn()
+    const stream = new ReadableStream({
+      start(controller) { controller.enqueue(encoder.encode('a'.repeat(textLimit - 1) + '字')) },
+      cancel,
+    })
+    const fetch = vi.fn().mockResolvedValueOnce(new Response(stream))
+      .mockResolvedValueOnce(new Response('b'.repeat(textLimit - 3) + '字'))
+    vi.stubGlobal('fetch', fetch)
+    try {
+      const truncated = await loadTextPreview('text')
+      expect(truncated.truncated).toBe(true)
+      expect(truncated.text).toBe('a'.repeat(textLimit - 1))
+      expect(cancel).toHaveBeenCalledOnce()
+      expect(await loadTextPreview('text')).toBe(truncated)
+      clearDocumentPreviewCache()
+      const exact = await loadTextPreview('text')
+      expect(exact.truncated).toBe(false)
+      expect(exact.text.endsWith('字')).toBe(true)
+      expect(fetch).toHaveBeenCalledTimes(2)
+    } finally {
+      clearDocumentPreviewCache()
+      vi.unstubAllGlobals()
+    }
   })
 })

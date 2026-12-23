@@ -5,7 +5,7 @@ import {
   clampPanelPosition, getPanelDragPosition, readPanelPosition, savePanelPosition, togglePanelPin,
 } from './floating-canvas-panel-position'
 import type { PanelName, PanelPosition } from './floating-canvas-panel-position'
-import { collectPanelObstacles, resolvePanelCollision } from './floating-panel-collision'
+import { collectPanelObstacles, PANEL_LAYOUT_EVENT, resolvePanelCollision } from './floating-panel-collision'
 import './floating-canvas-panel.css'
 
 const gripLabels = {
@@ -14,11 +14,12 @@ const gripLabels = {
   'top-capsule': '按住拖动笔记本工具栏，双击固定归位',
 } satisfies Record<PanelName, string>
 
-const PANEL_LAYOUT_EVENT = 'edgeless:panel-layout-change'
-const bumpTimers = new WeakMap<HTMLElement, number>()
+type CollisionAttribute = 'colliding' | 'bumped'
+const bumpTimers = new WeakMap<HTMLElement, Partial<Record<CollisionAttribute, number>>>()
 
 function triggerCollisionFeedback(element: HTMLElement, attr: 'colliding' | 'bumped', dx: number, dy: number) {
-  const prev = bumpTimers.get(element)
+  const timers = bumpTimers.get(element) ?? {}
+  const prev = timers[attr]
   if (prev !== undefined) window.clearTimeout(prev)
   element.style.setProperty('--bump-x', `${(dx * 5).toFixed(1)}px`)
   element.style.setProperty('--bump-y', `${(dy * 5).toFixed(1)}px`)
@@ -26,11 +27,11 @@ function triggerCollisionFeedback(element: HTMLElement, attr: 'colliding' | 'bum
   // Force reflow so rapid re-contacts replay the bounce cleanly.
   void element.offsetWidth
   element.dataset[attr] = 'true'
-  const timer = window.setTimeout(() => {
+  timers[attr] = window.setTimeout(() => {
     delete element.dataset[attr]
-    bumpTimers.delete(element)
+    delete timers[attr]
   }, 340)
-  bumpTimers.set(element, timer)
+  bumpTimers.set(element, timers)
 }
 
 export function FloatingCanvasPanel({ name, className, collapsed, children, onCanvasPointer }: {
@@ -79,6 +80,8 @@ export function FloatingCanvasPanel({ name, className, collapsed, children, onCa
     if (!element) return
     const layout = element.offsetParent ?? element
     const pane = element.closest?.('.editor-pane')
+    const dock = pane?.querySelector('.canvas-bottom-left-dock')
+    let frame = 0
 
     function resolveCurrent() {
       const previous = currentPosition.current
@@ -111,25 +114,37 @@ export function FloatingCanvasPanel({ name, className, collapsed, children, onCa
     function onSiblingLayout(event: Event) {
       const detail = (event as CustomEvent<{ source?: PanelName }>).detail
       if (detail?.source === name) return
-      resolveCurrent()
+      scheduleResolve()
     }
 
+    function scheduleResolve() {
+      if (!frame) frame = window.requestAnimationFrame(() => {
+        frame = 0
+        if (!drag.current) resolveCurrent()
+      })
+    }
     resolveCurrent()
     const observer = new ResizeObserver(() => {
-      resolveCurrent()
+      scheduleResolve()
       notifySiblings(element)
     })
     observer.observe(layout)
     observer.observe(element)
-    window.addEventListener('resize', resolveCurrent)
+    if (dock) observer.observe(dock)
+    window.addEventListener('resize', scheduleResolve)
     pane?.addEventListener(PANEL_LAYOUT_EVENT, onSiblingLayout)
     return () => {
       observer.disconnect()
-      window.removeEventListener('resize', resolveCurrent)
+      window.cancelAnimationFrame(frame)
+      window.removeEventListener('resize', scheduleResolve)
       pane?.removeEventListener(PANEL_LAYOUT_EVENT, onSiblingLayout)
       if (drag.current?.moved) savePanelPosition(name, currentPosition.current)
     }
   }, [name, collapsed])
+
+  useLayoutEffect(() => {
+    if (!dragging) notifySiblings(panel.current)
+  }, [position, dragging])
 
   useLayoutEffect(() => {
     const previous = snapFrom.current

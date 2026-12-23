@@ -176,6 +176,117 @@ it('keeps desktop background and functional export controls when switching to re
   expect(exportCanvas.mock.calls).toEqual([['png'], ['svg'], ['pdf']])
 })
 
+it('opens the desktop ribbon on 开始 with persistent quick controls and editing selected', () => {
+  const { renderEditor } = openNotebook(768)
+  const ribbon = byClass(renderEditor(), 'editor-ribbon')!
+  const chrome = byClass(ribbon, 'ribbon-chrome')!
+  const tabs = byClass(chrome, 'ribbon-tabs')!
+  expect(tabs.props.role).toBe('tablist')
+  expect(elements(tabs).filter(({ props }) => props.role === 'tab').map(({ props }) =>
+    [props.children, props['aria-selected'], props.tabIndex])).toEqual([
+    ['开始', true, 0], ['插入', false, -1], ['页面', false, -1], ['文件', false, -1],
+  ])
+  const doc = byClass(chrome, 'ribbon-doc')!
+  expect(button(doc, '返回列表')).toBeDefined()
+  expect(byClass(doc, 'ribbon-sync')?.props).toMatchObject({ role: 'status', 'aria-label': '连接中…' })
+  const quick = byClass(chrome, 'ribbon-quick')!
+  expect(byClass(quick, 'workspace-search')).toBeDefined()
+  expect(button(quick, '中转站').props['aria-expanded']).toBe(false)
+  const modes = byClass(quick, 'ribbon-mode-switch')!
+  expect(modes.props).toMatchObject({ role: 'group', 'aria-label': '画布模式' })
+  expect(button(modes, '编辑').props['aria-pressed']).toBe(true)
+  expect(button(modes, '阅读').props['aria-pressed']).toBe(false)
+  expect(byClass(ribbon, 'ribbon-bar')?.props['data-tab']).toBe('home')
+  expect(byClass(ribbon, 'canvas-command-bar')).toBeDefined()
+})
+
+it('shows paper swatches and reading controls on 页面 and leaves canvas tools mounted', () => {
+  const { renderEditor } = openNotebook(1100)
+  const editing = renderEditor()
+  click(button(editing, '页面'))
+  const page = renderEditor()
+  const bar = byClass(page, 'ribbon-bar')!
+  for (const [label, mode] of [['纯白', 'plain'], ['点阵', 'dots'], ['网格', 'grid'], ['横线', 'lines']] as const) {
+    const swatch = button(bar, label)
+    expect(swatch.props['aria-pressed']).toBe(mode === notebook.canvasBackground)
+    expect(byClass(swatch, 'paper-preview')?.props['data-background']).toBe(mode)
+  }
+  expect(byClass(bar, 'canvas-command-bar')).toBeUndefined()
+  expect(canvas(page).type).toBe(canvas(editing).type)
+  expect(canvas(page).props).toMatchObject({ readOnly: false, commandTarget: null, transferTarget: null })
+  click(button(bar, '阅读模式'))
+  expect(button(renderEditor(), '阅读模式').props['aria-pressed']).toBe(true)
+  expect(canvas(renderEditor()).props.readOnly).toBe(true)
+})
+
+it('moves keyboard focus and selection together across ribbon tabs', () => {
+  const { renderEditor } = openNotebook(768)
+  const editing = renderEditor()
+  const nextTab = button(editing, '文件')
+  const focus = vi.fn()
+  const preventDefault = vi.fn()
+  const getElementById = vi.fn(() => ({ focus }))
+  const onKeyDown = button(editing, '开始').props.onKeyDown as (event: unknown) => void
+  onKeyDown({ key: 'ArrowLeft', preventDefault, currentTarget: { ownerDocument: { getElementById } } })
+  expect(preventDefault).toHaveBeenCalledOnce()
+  expect(getElementById).toHaveBeenCalledWith(nextTab.props.id)
+  expect(focus).toHaveBeenCalledOnce()
+  expect(button(renderEditor(), '文件').props).toMatchObject({ 'aria-selected': true, tabIndex: 0 })
+})
+
+it('exposes direct export actions on 文件', async () => {
+  const { renderEditor } = openNotebook(1024)
+  const exportCanvas = vi.fn(async (_format: string) => true)
+  const editing = renderEditor()
+  const registerExport = canvas(editing).props.onExportReady as (action: typeof exportCanvas) => void
+  registerExport(exportCanvas)
+  click(button(editing, '文件'))
+  expect(byClass(renderEditor(), 'canvas-export-menu')).toBeUndefined()
+  for (const format of ['PNG', 'SVG', 'PDF']) {
+    const action = button(byClass(renderEditor(), 'ribbon-bar'), `导出 ${format}`)
+    expect(action.props.disabled).toBe(false)
+    click(action, { closest: () => null })
+    await Promise.resolve()
+  }
+  expect(exportCanvas.mock.calls).toEqual([['png'], ['svg'], ['pdf']])
+})
+
+it('collapses the ribbon and expands it via the toggle or the active tab', () => {
+  const { renderEditor } = openNotebook(800)
+  const editing = renderEditor()
+  const commandHost = byClass(editing, 'canvas-command-bar')!
+  const setCommandTarget = commandHost.props.ref as (target: unknown) => void
+  const commandTarget = {}
+  setCommandTarget(commandTarget)
+  expect(canvas(renderEditor()).props.commandTarget).toBe(commandTarget)
+  click(button(editing, '收起功能区'))
+  const collapsed = renderEditor()
+  expect(byClass(collapsed, 'ribbon-bar')).toBeUndefined()
+  expect(button(collapsed, '展开功能区').props['aria-expanded']).toBe(false)
+  expect(canvas(collapsed).props).toMatchObject({ readOnly: false, commandTarget: null, transferTarget: null })
+  click(button(collapsed, '展开功能区'))
+  expect(byClass(renderEditor(), 'ribbon-bar')?.props['data-tab']).toBe('home')
+  click(button(renderEditor(), '收起功能区'))
+  click(button(renderEditor(), '开始'))
+  expect(byClass(renderEditor(), 'ribbon-bar')?.props['data-tab']).toBe('home')
+  expect(button(renderEditor(), '收起功能区').props['aria-expanded']).toBe(true)
+})
+
+it('switches from 插入 to 页面 when entering reading mode and lets readers re-enter editing', () => {
+  const { renderEditor } = openNotebook(1180)
+  click(button(renderEditor(), '插入'))
+  expect(byClass(renderEditor(), 'canvas-command-bar')).toBeDefined()
+  click(button(renderEditor(), '阅读'))
+  expect(button(renderEditor(), '页面').props['aria-selected']).toBe(true)
+  click(button(renderEditor(), '插入'))
+  expect(byClass(renderEditor(), 'canvas-command-bar')).toBeUndefined()
+  const focus = vi.fn()
+  click(button(renderEditor(), '切换到编辑模式'), { ownerDocument: { getElementById: () => ({ focus }) } })
+  expect(byClass(renderEditor(), 'canvas-command-bar')).toBeDefined()
+  expect(canvas(renderEditor()).props.readOnly).toBe(false)
+  expect(focus).toHaveBeenCalledOnce()
+})
+
 it('offers mobile export in both modes and hands the overflow dialog off to history and search', async () => {
   const { renderEditor, renderWorkspace } = openNotebook(375)
   const exportCanvas = vi.fn(async (_format: string) => true)

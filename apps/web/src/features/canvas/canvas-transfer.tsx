@@ -277,7 +277,7 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckC
         setPdfQueue(queue => [...queue, { id: crypto.randomUUID(), file,
           point: { x: center.x, y: center.y - 150 }, returnFocus: pdfTrigger.current }])
       }} />
-      <button type="button" ref={pdfTrigger} className="button" disabled={readonly} onClick={() => pdfPicker.current?.click()}>
+      <button type="button" ref={pdfTrigger} className="button canvas-import-pdf" disabled={readonly} onClick={() => pdfPicker.current?.click()}>
         <FileUp size={15} aria-hidden="true" />导入 PDF
       </button>
     </>, commandTarget)}

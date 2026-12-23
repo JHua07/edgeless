@@ -90,7 +90,7 @@ export function CanvasCommands({ target }: { target: HTMLElement | null }) {
       insertMindmap(editor)
       focusCanvas(editor)
     }}><GitFork size={15} aria-hidden="true" />思维导图</button>
-    <button type="button" className="button" disabled={readonly || !selected} onClick={() => {
+    <button type="button" className="button canvas-organize-mindmap" disabled={readonly || !selected} onClick={() => {
       if (!selected) return
       editor.markHistoryStoppingPoint('organize mindmap')
       editor.run(() => organizeMindmap(editor, selected.props.treeId))

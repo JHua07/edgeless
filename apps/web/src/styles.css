@@ -1304,6 +1304,14 @@ button.nav-item:is([aria-current], [data-active=true]), .drawer-toggle[aria-expa
   font-size: .8rem;
   text-decoration: none;
 }
+@media (width < 768px) {
+  .gallery-lightbox-right { margin-left: auto; }
+  .gallery-lightbox-actions .button, .gallery-lightbox-right .button {
+    min-height: 34px;
+    padding: 5px 10px;
+    font-size: .78rem;
+  }
+}
 .gallery-delete-overlay { z-index: 1250; }
 .gallery-delete-dialog { z-index: 1251; }
 .gallery-delete-strip {

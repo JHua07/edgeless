@@ -66,17 +66,32 @@ export function GlancePreview({ id, name, mime, size, indexLabel, onPrev, onNext
             <header className="glance-header">
               <span className="glance-badge" data-tone={badge.tone}>{badge.label}</span>
               <Dialog.Title className="glance-title" title={name}>{name}</Dialog.Title>
-              {indexLabel && <span className="glance-meta glance-index">{indexLabel}</span>}
-              {typeof size === 'number' && size > 0 && <span className="glance-meta">{formatBytes(size)}</span>}
+              {(indexLabel || onPrev || onNext) && (
+                <div className="glance-pager">
+                  {onPrev && (
+                    <button type="button" className="glance-mini-btn glance-mobile-nav" aria-label="上一张" onClick={onPrev}>
+                      <ChevronLeft size={16} aria-hidden="true" />
+                    </button>
+                  )}
+                  {indexLabel && <span className="glance-meta glance-index">{indexLabel}</span>}
+                  {onNext && (
+                    <button type="button" className="glance-mini-btn glance-mobile-nav" aria-label="下一张" onClick={onNext}>
+                      <ChevronRight size={16} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              )}
+              {typeof size === 'number' && size > 0 && <span className="glance-meta glance-size">{formatBytes(size)}</span>}
               {kind === 'image' && (
-                <div className="glance-pdf-controls" role="group" aria-label="图片缩放控制">
-                  <button type="button" className="glance-mini-btn" aria-label="缩小图片"
+                <div className="glance-pdf-controls glance-image-controls" data-zoomed={imageZoom !== 1 ? 'true' : undefined}
+                  role="group" aria-label="图片缩放控制">
+                  <button type="button" className="glance-mini-btn glance-zoom-step" aria-label="缩小图片"
                     disabled={imageZoom <= 0.5} onClick={() => setImageZoom(z => Math.max(0.5, Number((z - 0.25).toFixed(2))))}>
                     <Minus size={14} aria-hidden="true" />
                   </button>
                   <button type="button" className="glance-zoom-readout" title="重置为 100%"
                     onClick={() => setImageZoom(1)}>{Math.round(imageZoom * 100)}%</button>
-                  <button type="button" className="glance-mini-btn" aria-label="放大图片"
+                  <button type="button" className="glance-mini-btn glance-zoom-step" aria-label="放大图片"
                     disabled={imageZoom >= 4} onClick={() => setImageZoom(z => Math.min(4, Number((z + 0.25).toFixed(2))))}>
                     <Plus size={14} aria-hidden="true" />
                   </button>
@@ -98,12 +113,14 @@ export function GlancePreview({ id, name, mime, size, indexLabel, onPrev, onNext
                 </div>
               )}
               <div className="glance-mobile-actions">
-                <a className="glance-mini-btn" href={rawUrl} download={name} aria-label="下载原文件" title="下载原文件">
-                  <Download size={15} aria-hidden="true" />
-                </a>
+                {!footer && (
+                  <a className="glance-mini-btn" href={rawUrl} download={name} aria-label="下载原文件" title="下载原文件">
+                    <Download size={15} aria-hidden="true" />
+                  </a>
+                )}
                 <Dialog.Close asChild>
                   <button type="button" className="glance-mini-btn" aria-label="关闭预览" title="关闭预览">
-                    <X size={16} aria-hidden="true" />
+                    <X size={18} aria-hidden="true" />
                   </button>
                 </Dialog.Close>
               </div>

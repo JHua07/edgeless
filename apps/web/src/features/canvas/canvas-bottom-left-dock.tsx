@@ -11,10 +11,14 @@ export const syncMessages = {
   offline: '已断开，未同步更改可能会丢失',
 } satisfies Record<CanvasSyncStatus, string>
 
-const syncLabels = { synced: '已同步', waiting: '同步中…', saving: '同步中…', offline: '已断开' }
+export const syncLabels = { synced: '已同步', waiting: '同步中…', saving: '同步中…', offline: '已断开' }
 const minimapKey = 'edgeless:canvas:minimap'
 
-export function CanvasBottomLeftDock({ syncStatus, Minimap }: { syncStatus: CanvasSyncStatus, Minimap?: ComponentType | null }) {
+export function CanvasBottomLeftDock({ syncStatus, Minimap, showSyncStatus = true }: {
+  syncStatus: CanvasSyncStatus
+  Minimap?: ComponentType | null
+  showSyncStatus?: boolean
+}) {
   const [minimapOpen, setMinimapOpen] = useState(() => {
     try { return globalThis.localStorage?.getItem(minimapKey) === 'true' } catch { return false }
   })
@@ -22,11 +26,14 @@ export function CanvasBottomLeftDock({ syncStatus, Minimap }: { syncStatus: Canv
   const syncMessage = syncMessages[syncStatus]
   const minimapLabel = minimapOpen ? '隐藏鹰眼' : '显示鹰眼'
 
+  if (!showSyncStatus && !Minimap) return null
+
   return <div className="canvas-bottom-left-dock">
     {minimapOpen && Minimap && <div className="canvas-minimap-card" id={minimapId}><Minimap /></div>}
-    <div className="canvas-bottom-left-status" role="group" aria-label="画布状态与导航">
-      <span className="sync-status" data-status={syncStatus}
-        role="status" aria-label={syncMessage} title={syncMessage}>{syncLabels[syncStatus]}</span>
+    <div className="canvas-bottom-left-status" data-compact={!showSyncStatus ? 'true' : undefined}
+      role="group" aria-label={showSyncStatus ? '画布状态与导航' : '画布鹰眼导航'}>
+      {showSyncStatus && <span className="sync-status" data-status={syncStatus}
+        role="status" aria-label={syncMessage} title={syncMessage}>{syncLabels[syncStatus]}</span>}
       {Minimap && <button type="button" className="canvas-minimap-toggle" aria-label={minimapLabel} title={minimapLabel}
         aria-pressed={minimapOpen} aria-controls={minimapOpen ? minimapId : undefined} onClick={() => {
           const next = !minimapOpen

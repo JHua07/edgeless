@@ -85,7 +85,7 @@ function placeStylePopover(anchor: HTMLElement, overlay: HTMLElement) {
     anchor: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
     overlay: { width, height },
     bounds: { x: bounds.left, y: bounds.top, width: bounds.width, height: bounds.height },
-    obstacles: collectOverlayObstacles(anchor),
+    obstacles: collectOverlayObstacles(anchor, overlay),
     preferredSide: 'top',
     align: 'center',
     offset: 10,

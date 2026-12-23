@@ -9,13 +9,12 @@ function placeCapsuleOverlay(anchor: HTMLElement, overlay: HTMLElement, align: '
   const rect = anchor.getBoundingClientRect()
   const width = overlay.offsetWidth
   const height = Math.max(overlay.offsetHeight, overlay.scrollHeight)
-  const inBottomToolbar = Boolean(anchor.closest('[data-panel=toolbar]'))
   const placement = resolveOverlayPlacement({
     anchor: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
     overlay: { width, height },
     bounds: { x: bounds.left, y: bounds.top, width: bounds.width, height: bounds.height },
-    obstacles: collectOverlayObstacles(anchor),
-    preferredSide: inBottomToolbar ? 'top' : 'bottom',
+    obstacles: collectOverlayObstacles(anchor, overlay),
+    preferredSide: 'bottom',
     align,
     offset: 12,
   })

@@ -6,6 +6,8 @@ import {
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import { api } from './api'
+import { syncLabels, syncMessages } from './features/canvas/canvas-bottom-left-dock'
+import type { CanvasSyncStatus } from './features/canvas/canvas-bottom-left-dock'
 import { BrandMark } from './brand-mark'
 import type { InsertCanvasDrop } from './features/drops/drop-actions'
 import { dropsKey, focusedDropKey } from './features/drops/drop-state'
@@ -97,6 +99,7 @@ function Workspace({ session, onSignOut }: ShellProps) {
   const [searchOpen, setSearchOpen] = useState(false)
   const [mainScrolled, setMainScrolled] = useState(false)
   const [focusDrop, setFocusDrop] = useState<FocusedDrop | null>(null)
+  const [editorSyncStatus, setEditorSyncStatus] = useState<CanvasSyncStatus | null>(null)
   const searchReturn = useRef<HTMLElement>(null)
   const canvasEditing = useRef<(() => boolean) | null>(null)
   const drops = useDropsSync()
@@ -278,6 +281,14 @@ function Workspace({ session, onSignOut }: ShellProps) {
                 <button className="nav-item" aria-current={view === 'settings' ? 'page' : undefined} onClick={() => selectView('settings')}>
                   <Settings2 size={17} aria-hidden="true" />设置
                 </button>
+                {editorId && editorSyncStatus && (
+                  <div className="sidebar-sync-status">
+                    <span className="sync-status" data-status={editorSyncStatus} role="status"
+                      aria-label={syncMessages[editorSyncStatus]} title={syncMessages[editorSyncStatus]}>
+                      {syncLabels[editorSyncStatus]}
+                    </span>
+                  </div>
+                )}
               </div>
             </nav>
           </div>
@@ -297,7 +308,7 @@ function Workspace({ session, onSignOut }: ShellProps) {
             className={`main-pane ${editorId ? 'editor-pane' : showNotebooks ? 'notebooks-pane'
             : view === 'settings' ? 'settings-pane' : ''}`}>
             {editorId && <NotebookEditor key={editorId} id={editorId} folders={folders} mobile={mobile} sidebarOpen={sidebarOpen}
-              onToggleSidebar={toggleSidebar}
+              onToggleSidebar={toggleSidebar} onSyncStatusChange={setEditorSyncStatus}
               onOpenSearch={openSearch} onToggleDrawer={toggleDrawer} drawerOpen={drawerOpen} drawerToggleRef={drawerToggleRef}
               onBack={closeEditor} onRemove={closeRemovedNotebook}
               confirmRemove={confirmRemove} onUnsyncedRiskChange={onUnsyncedRiskChange}

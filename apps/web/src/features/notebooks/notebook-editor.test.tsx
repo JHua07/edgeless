@@ -69,7 +69,7 @@ vi.mock('../drops/use-drops-sync', () => ({ useDropsSync: () => ({ applyEvent: v
 
 function instance() {
   const slots: unknown[] = []
-  return (render: () => ReactElement) => {
+  return <T extends ReactNode>(render: () => T): T => {
     let index = 0
     hooks.nextSlot = initialize => {
       const slot = index++
@@ -318,6 +318,11 @@ it('shows sync in the bottom-left dock while connecting and persists the standal
   click(button(dock(), '隐藏鹰眼'))
   expect(byType(dock(), Minimap)).toBeUndefined()
   expect(storage.get('edgeless:canvas:minimap')).toBe('false')
+
+  const minimapOnly = instance()(() => CanvasBottomLeftDock({ syncStatus: 'synced', Minimap, showSyncStatus: false }))
+  expect(status(minimapOnly)).toBeUndefined()
+  expect(button(minimapOnly, '显示鹰眼')).toBeDefined()
+  expect(instance()(() => CanvasBottomLeftDock({ syncStatus: 'waiting', showSyncStatus: false }))).toBeNull()
 })
 
 it('opens the live paper swatch picker and closes after choosing one of its four backgrounds', () => {

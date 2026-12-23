@@ -7,15 +7,17 @@ import { CapsuleButton, CapsulePopover } from '../notebooks/editor-capsule'
 import { CanvasBottomLeftDock } from './canvas-bottom-left-dock'
 import type { CanvasSyncStatus } from './canvas-bottom-left-dock'
 
-export const CanvasNavigationContext = createContext<{ mobile: boolean, readOnly: boolean, syncStatus: CanvasSyncStatus }>({
-  mobile: false, readOnly: false, syncStatus: 'waiting',
+export const CanvasNavigationContext = createContext<{
+  mobile: boolean, readOnly: boolean, syncStatus: CanvasSyncStatus, showSyncStatus?: boolean
+}>({
+  mobile: false, readOnly: false, syncStatus: 'waiting', showSyncStatus: true,
 })
 
 export function CanvasBottomLeftNavigation() {
-  const { mobile, readOnly, syncStatus } = useContext(CanvasNavigationContext)
+  const { mobile, readOnly, syncStatus, showSyncStatus = true } = useContext(CanvasNavigationContext)
   const { Minimap } = useTldrawUiComponents()
   if (mobile) return readOnly ? null : <DefaultNavigationPanel />
-  return <CanvasBottomLeftDock syncStatus={syncStatus} Minimap={Minimap} />
+  return <CanvasBottomLeftDock syncStatus={syncStatus} Minimap={Minimap} showSyncStatus={showSyncStatus} />
 }
 
 export function CanvasZoom({ target }: { target: HTMLElement }) {

@@ -242,5 +242,22 @@ describe('floating panel collision avoidance', () => {
       offset: 12,
     })
     expect(tooltip.side).toBe('top')
+
+    // When a sibling popover (e.g. S/M/L/XL) is open above a bottom-docked toolbar and the user
+    // hovers an adjacent button ("填充"), the tooltip slides horizontally clear of the popover.
+    const openSizePopover = { x: 455, y: 690, width: 154, height: 44 }
+    const fillButton = { x: 416, y: 744, width: 34, height: 34 }
+    const adjacentTooltip = resolveOverlayPlacement({
+      anchor: fillButton,
+      overlay: { width: 42, height: 26 },
+      bounds: pane,
+      obstacles: [openSizePopover],
+      preferredSide: 'bottom',
+      align: 'center',
+      offset: 12,
+    })
+    expect(adjacentTooltip.side).toBe('top')
+    const tooltipAbsX = fillButton.x + adjacentTooltip.left
+    expect(tooltipAbsX + 42).toBeLessThanOrEqual(openSizePopover.x - 4)
   })
 })

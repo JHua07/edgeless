@@ -89,6 +89,7 @@ type CanvasProps = CanvasTransferProps & {
   historyTarget: HTMLElement | null
   actionsTarget: HTMLElement | null
   mobile: boolean
+  showBottomLeftSync?: boolean
   title: string
   onUnsyncedRiskChange: (hasRisk: boolean) => void
   onSyncStatusChange: (status: CanvasSyncStatus) => void
@@ -117,7 +118,7 @@ export default function NotebookCanvas(props: CanvasProps) {
   )
 }
 
-function CanvasSession({ notebookId, restoreGeneration, initialViewport, initialViewportSeq, canvasBackground, readOnly, commandTarget, pdfTarget, zoomTarget, mobile, title,
+function CanvasSession({ notebookId, restoreGeneration, initialViewport, initialViewportSeq, canvasBackground, readOnly, commandTarget, pdfTarget, zoomTarget, mobile, showBottomLeftSync = true, title,
   pagesTarget, historyTarget, actionsTarget,
   onUnsyncedRiskChange, onSyncStatusChange, onExportReady, retry, ...transfer }: CanvasProps & { retry: () => void }) {
   const client = useQueryClient()
@@ -237,7 +238,7 @@ function CanvasSession({ notebookId, restoreGeneration, initialViewport, initial
     <>
       {store.status === 'synced-remote' ? (
         <div className="canvas-container">
-          <CanvasNavigationContext.Provider value={{ mobile, readOnly, syncStatus }}>
+          <CanvasNavigationContext.Provider value={{ mobile, readOnly, syncStatus, showSyncStatus: showBottomLeftSync }}>
             <CanvasBackgroundMode.Provider value={canvasBackground}>
               <Tldraw store={store} shapeUtils={shapeUtils} getShapeVisibility={mindmapShapeVisibility} licenseKey={import.meta.env.VITE_TLDRAW_LICENSE_KEY || undefined}
                 locale="zh-cn" maxAssetSize={maxAssetSize} options={mobile ? options : desktopOptions} components={readOnly ? readUi : editUi} overrides={overrides}>
@@ -265,7 +266,7 @@ function CanvasSession({ notebookId, restoreGeneration, initialViewport, initial
               </>
           ) : <p role="status">正在同步画布…</p>}
         </div>
-        {!mobile && <CanvasBottomLeftDock syncStatus={syncStatus} />}
+        {!mobile && <CanvasBottomLeftDock syncStatus={syncStatus} showSyncStatus={showBottomLeftSync} />}
         </>
       )}
     </>

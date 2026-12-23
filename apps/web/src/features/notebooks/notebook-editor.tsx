@@ -26,7 +26,7 @@ const exportFormats = ['png', 'svg', 'pdf'] as const
 
 export function NotebookEditor({
   id, folders, mobile, onBack, onRemove, confirmRemove, onUnsyncedRiskChange, onInsertChange, onEditingCheckChange, onDropSent,
-  onOpenSearch, onToggleDrawer, drawerOpen, drawerToggleRef, sidebarOpen, onToggleSidebar,
+  onOpenSearch, onToggleDrawer, drawerOpen, drawerToggleRef, sidebarOpen, onToggleSidebar, onSyncStatusChange,
 }: {
   id: string
   folders: Folder[]
@@ -44,6 +44,7 @@ export function NotebookEditor({
   drawerToggleRef: Ref<HTMLButtonElement>
   sidebarOpen: boolean
   onToggleSidebar: () => void
+  onSyncStatusChange?: (status: CanvasSyncStatus | null) => void
 }) {
   const client = useQueryClient()
   const metadata = useQuery({
@@ -91,6 +92,11 @@ export function NotebookEditor({
   })
   const background = saveBackground.isPending ? saveBackground.variables : notebook?.canvasBackground ?? 'plain'
   const { isError: backgroundError, reset: resetBackground } = saveBackground
+
+  useEffect(() => {
+    onSyncStatusChange?.(available ? syncStatus : null)
+    return () => onSyncStatusChange?.(null)
+  }, [available, syncStatus, onSyncStatusChange])
 
   useEffect(() => {
     if (generation === undefined) return
@@ -318,12 +324,12 @@ export function NotebookEditor({
           </div>
         </div>
       ) : (
-        <CanvasBoundary key={id} fallbackDock={!mobile && <CanvasBottomLeftDock syncStatus="offline" />}>
+        <CanvasBoundary key={id} fallbackDock={!mobile && <CanvasBottomLeftDock syncStatus="offline" showSyncStatus={!sidebarOpen} />}>
           <Suspense fallback={<>
             <div className="canvas-message" role="status">正在加载画布工具…</div>
-            {!mobile && <CanvasBottomLeftDock syncStatus={syncStatus} />}
+            {!mobile && <CanvasBottomLeftDock syncStatus={syncStatus} showSyncStatus={!sidebarOpen} />}
           </>}>
-            <NotebookCanvas notebookId={id} title={notebook.title} readOnly={readOnly}
+            <NotebookCanvas notebookId={id} title={notebook.title} readOnly={readOnly} showBottomLeftSync={!sidebarOpen}
               transferTarget={showCommands && !collapsedCapsule ? transferTarget : null}
               commandTarget={showCommands && !collapsedCapsule ? commandTarget : null}
               pdfTarget={showCommands && !collapsedCapsule ? (mobile ? commandTarget : pdfTarget) : null}

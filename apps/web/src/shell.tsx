@@ -251,25 +251,36 @@ function Workspace({ session, onSignOut }: ShellProps) {
 
   return (
     <div className="workspace">
-      {!mobile && sidebarOpen && (
-        <aside className="sidebar" id="workspace-sidebar">
-          <div className="brand"><span className="brand-icon"><BrandMark size={22} /></span>Edgeless</div>
-          {!editorId && searchButton}
-          {filtersNav}
-          {showNotebooks && <section className="sidebar-notebooks" aria-label="笔记本列表">
-            {listFeedback ?? <NotebookList notebooks={list.data ?? []} folders={folders} compact selected={editorId}
-              onOpen={openNotebook} onRemove={closeRemovedNotebook} confirmRemove={confirmRemove} emptyMessage={emptyMessage} />}
-          </section>}
-          <nav className="side-nav" aria-label="工作区">
-            <div className="sidebar-footer">
-              <button className="nav-item" aria-current={view === 'gallery' ? 'page' : undefined} onClick={() => selectView('gallery')}>
-                <Images size={17} aria-hidden="true" />图库
-              </button>
-              <button className="nav-item" aria-current={view === 'settings' ? 'page' : undefined} onClick={() => selectView('settings')}>
-                <Settings2 size={17} aria-hidden="true" />设置
-              </button>
-            </div>
-          </nav>
+      {!mobile && (
+        <aside className="sidebar" id="workspace-sidebar"
+          data-collapsed={!sidebarOpen ? 'true' : undefined}
+          aria-hidden={!sidebarOpen || undefined}
+          inert={!sidebarOpen}>
+          <div className="sidebar-inner">
+            <div className="brand"><span className="brand-icon"><BrandMark size={22} /></span>Edgeless</div>
+            {!editorId && searchButton}
+            {filtersNav}
+            {showNotebooks && <section className="sidebar-notebooks" aria-label="笔记本列表">
+              {listFeedback ?? <NotebookList notebooks={list.data ?? []} folders={folders} compact selected={editorId}
+                onOpen={openNotebook} onRemove={closeRemovedNotebook} confirmRemove={confirmRemove} emptyMessage={emptyMessage} />}
+            </section>}
+            <nav className="side-nav" aria-label="工作区">
+              <div className="sidebar-footer">
+                <button className="nav-item sidebar-transfer-entry" aria-expanded={drawerOpen}
+                  aria-controls={drawerOpen ? 'drop-drawer' : undefined}
+                  data-active={drawerOpen ? 'true' : undefined}
+                  onClick={toggleDrawer}>
+                  <Inbox size={17} aria-hidden="true" />中转站
+                </button>
+                <button className="nav-item" aria-current={view === 'gallery' ? 'page' : undefined} onClick={() => selectView('gallery')}>
+                  <Images size={17} aria-hidden="true" />图库
+                </button>
+                <button className="nav-item" aria-current={view === 'settings' ? 'page' : undefined} onClick={() => selectView('settings')}>
+                  <Settings2 size={17} aria-hidden="true" />设置
+                </button>
+              </div>
+            </nav>
+          </div>
         </aside>
       )}
       <div className="workspace-content">

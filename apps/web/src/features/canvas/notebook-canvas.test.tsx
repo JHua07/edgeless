@@ -31,19 +31,20 @@ function components(mobile: boolean, readOnly: boolean) {
   return renderTldraw.mock.lastCall![0].components
 }
 
-it.each([false, true])('removes the complete desktop menu panel (readOnly=%s)', readOnly => {
+it.each([false, true])('removes the complete desktop menu panel and standalone style panel (readOnly=%s)', readOnly => {
   expect(components(false, readOnly)).toMatchObject({
     MenuPanel: null, MainMenu: null, PageMenu: null, QuickActions: null, ActionsMenu: null,
-    Toolbar: readOnly ? null : DraggableCanvasToolbar, StylePanel: readOnly ? null : DraggableStylePanel,
+    Toolbar: readOnly ? null : DraggableCanvasToolbar, StylePanel: null, TopPanel: null,
     Background: NotebookCanvasBackground, Grid: null, NavigationPanel: CanvasBottomLeftNavigation,
   })
 })
 
-it('keeps native editing controls and the readonly page menu on mobile', () => {
+it('keeps native editing controls, mobile style panel, and the readonly page menu on mobile', () => {
   const editing = components(true, false)
   for (const key of ['MenuPanel', 'MainMenu', 'PageMenu', 'QuickActions', 'ActionsMenu']) {
     expect(editing).not.toHaveProperty(key)
   }
+  expect(editing.StylePanel).toBe(DraggableStylePanel)
   const reading = components(true, true)
   expect(reading).not.toHaveProperty('MenuPanel')
   expect(reading).toMatchObject({ PageMenu: ReadonlyPageMenu, Toolbar: null })

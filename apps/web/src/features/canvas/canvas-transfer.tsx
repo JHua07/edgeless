@@ -21,7 +21,7 @@ import type { DropsState, FocusedDropState } from '../drops/drop-state'
 import { assetsKey } from '../gallery/asset-queries'
 import { findOrUploadAsset } from './asset-store'
 import { CanvasCommandButton, PdfUploadIcon } from './canvas-command-button'
-import { fileCardSize, settleFileUpload } from './edgeless-file-shape'
+import { cardSizeForFile, settleFileUpload } from './edgeless-file-shape'
 import { PdfImportDialog } from './shapes/pdf/pdf-dialog'
 import type { PdfImportRequest } from './shapes/pdf/pdf-dialog'
 import { isPdfFile } from './shapes/pdf/pdf-range'
@@ -65,10 +65,12 @@ function insertDrop(editor: Editor, drop: DropWithAsset, point = editor.getViewp
       }
       editor.createShape({ id, type: 'image', x: point.x - w / 2, y: point.y - h / 2, props: { assetId, w, h } })
     } else if (drop.kind === 'file' && asset) {
+      const fileName = drop.fileName ?? asset.originalName
+      const size = cardSizeForFile(fileName, asset.mime)
       editor.createShape({
-        id, type: EDGELESS_FILE_SHAPE_TYPE, x: point.x - fileCardSize.w / 2, y: point.y - fileCardSize.h / 2,
+        id, type: EDGELESS_FILE_SHAPE_TYPE, x: point.x - size.w / 2, y: point.y - size.h / 2,
         props: {
-          ...fileCardSize, assetId: asset.id, fileName: drop.fileName ?? asset.originalName,
+          ...size, assetId: asset.id, fileName,
           mime: asset.mime, size: asset.size, status: 'ready', progress: 100,
         },
       })
@@ -152,7 +154,7 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckC
       }
     }
 
-    async function handleFiles(files: File[], point?: VecLike, attachPdfs = false) {
+    async function handleFiles(files: File[], point?: VecLike) {
       if (controller.signal.aborted || editor.getIsReadonly()) return
       if (files.length > editor.options.maxFilesAtOnce) {
         addToast({ title: `每次最多可添加 ${editor.options.maxFilesAtOnce} 个文件。`, severity: 'error' })
@@ -160,27 +162,27 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckC
       }
       const images: File[] = []
       const attachments: File[] = []
-      const pdfs: File[] = []
       for (const file of files) {
         if (file.size > maxAssetSize) {
           addToast({ title: `「${file.name}」超过 20 MiB。`, severity: 'error' })
-        } else if (!attachPdfs && isPdfFile(file)) pdfs.push(file)
-        else if (file.type.startsWith('image/')) images.push(file)
+        } else if (file.type.startsWith('image/')) images.push(file)
         else attachments.push(file)
       }
       const center = point ?? (editor.inputs.getShiftKey()
         ? editor.inputs.getCurrentPagePoint()
         : editor.getViewportPageBounds().center)
-      if (pdfs.length) setPdfQueue(queue => [...queue, ...pdfs.map((file, index) => {
-        const pdfPoint = { x: center.x + (index + Number(images.length + attachments.length > 0)) * 840, y: center.y }
-        return { id: crypto.randomUUID(), file, point: pdfPoint, asAttachment: () => void handleFiles([file], pdfPoint, true) }
-      })])
+      let offsetY = 0
       const uploads = attachments.map((file, index) => {
         const id = createShapeId()
-        return { id, file, type: EDGELESS_FILE_SHAPE_TYPE, x: center.x - fileCardSize.w / 2,
-          y: center.y - fileCardSize.h / 2 + (index + Number(images.length > 0)) * (fileCardSize.h + 12),
-          props: { ...fileCardSize, assetId: null, fileName: file.name, mime: file.type, size: file.size,
-            status: 'uploading' as const, progress: 0 },
+        const size = cardSizeForFile(file.name, file.type)
+        const y = center.y - size.h / 2 + offsetY + (index === 0 && images.length > 0 ? 130 : 0)
+        offsetY += size.h + 16
+        return {
+          id, file, type: EDGELESS_FILE_SHAPE_TYPE, x: center.x - size.w / 2, y,
+          props: {
+            ...size, assetId: null, fileName: file.name, mime: file.type, size: file.size,
+            status: 'uploading' as const, progress: 0,
+          },
         }
       })
       if (uploads.length) {
@@ -201,7 +203,11 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckC
             lastProgress = progress
             lastUpdate = now
           })
-          if (!controller.signal.aborted && pending.has(id)) settleFileUpload(editor, id, asset)
+          if (!controller.signal.aborted && pending.has(id)) {
+            settleFileUpload(editor, id, asset)
+            // Also save pasted/dropped documents into Transfer Station without re-uploading bytes.
+            void sendExistingAsset(asset, 'file').then(onDropSent).catch(() => {})
+          }
           void client.invalidateQueries({ queryKey: assetsKey })
         } catch {
           if (pending.has(id)) settleFileUpload(editor, id)
@@ -219,7 +225,7 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckC
       for (const id of pending) settleFileUpload(editor, id)
       controller.abort()
     }
-  }, [addToast, client, editor, toasts])
+  }, [addToast, client, editor, onDropSent, toasts])
 
   async function sendSelection() {
     const shapes = editor.getSelectedShapes()

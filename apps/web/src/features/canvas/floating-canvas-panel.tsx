@@ -5,17 +5,38 @@ import {
   clampPanelPosition, getPanelDragPosition, readPanelPosition, savePanelPosition, togglePanelPin,
 } from './floating-canvas-panel-position'
 import type { PanelName, PanelPosition } from './floating-canvas-panel-position'
+import { collectPanelObstacles, resolvePanelCollision } from './floating-panel-collision'
 import './floating-canvas-panel.css'
 
 const gripLabels = {
-  toolbar: '按住拖动工具栏，双击固定归位',
+  toolbar: '按住拖动绘图工具栏，双击固定归位',
   'style-panel': '按住拖动样式面板，双击固定归位',
   'top-capsule': '按住拖动笔记本工具栏，双击固定归位',
 } satisfies Record<PanelName, string>
 
-export function FloatingCanvasPanel({ name, className, children, onCanvasPointer }: {
+const PANEL_LAYOUT_EVENT = 'edgeless:panel-layout-change'
+const bumpTimers = new WeakMap<HTMLElement, number>()
+
+function triggerCollisionFeedback(element: HTMLElement, attr: 'colliding' | 'bumped', dx: number, dy: number) {
+  const prev = bumpTimers.get(element)
+  if (prev !== undefined) window.clearTimeout(prev)
+  element.style.setProperty('--bump-x', `${(dx * 5).toFixed(1)}px`)
+  element.style.setProperty('--bump-y', `${(dy * 5).toFixed(1)}px`)
+  delete element.dataset[attr]
+  // Force reflow so rapid re-contacts replay the bounce cleanly.
+  void element.offsetWidth
+  element.dataset[attr] = 'true'
+  const timer = window.setTimeout(() => {
+    delete element.dataset[attr]
+    bumpTimers.delete(element)
+  }, 340)
+  bumpTimers.set(element, timer)
+}
+
+export function FloatingCanvasPanel({ name, className, collapsed, children, onCanvasPointer }: {
   name: PanelName
   className?: string
+  collapsed?: boolean
   children: ReactNode
   onCanvasPointer?: (event: PointerEvent) => void
 }) {
@@ -27,6 +48,8 @@ export function FloatingCanvasPanel({ name, className, children, onCanvasPointer
     start: { x: number, y: number }
     origin: { x: number, y: number }
     moved: boolean
+    lastPulseAt: number
+    lastHitKey: string
   }>(null)
   const [dragging, setDragging] = useState(false)
   const snapFrom = useRef<DOMRect>(null)
@@ -35,7 +58,14 @@ export function FloatingCanvasPanel({ name, className, children, onCanvasPointer
   function measure() {
     const element = panel.current!
     const layout = element.offsetParent ?? element
-    return { bounds: layout.getBoundingClientRect(), rect: element.getBoundingClientRect() }
+    return { element, bounds: layout.getBoundingClientRect(), rect: element.getBoundingClientRect() }
+  }
+
+  function notifySiblings(element: HTMLElement | null) {
+    const pane = element?.closest?.('.editor-pane')
+    if (pane && typeof CustomEvent !== 'undefined') {
+      pane.dispatchEvent(new CustomEvent(PANEL_LAYOUT_EVENT, { detail: { source: name } }))
+    }
   }
 
   function update(next: PanelPosition, persist: boolean) {
@@ -48,38 +78,70 @@ export function FloatingCanvasPanel({ name, className, children, onCanvasPointer
     const element = panel.current
     if (!element) return
     const layout = element.offsetParent ?? element
-    function clamp() {
+    const pane = element.closest?.('.editor-pane')
+
+    function resolveCurrent() {
       const previous = currentPosition.current
-      if (!element || previous.pinned) return
-      const point = clampPanelPosition(previous, element.getBoundingClientRect(), layout.getBoundingClientRect())
+      if (!element) return
+      const bounds = layout.getBoundingClientRect()
+      const rect = element.getBoundingClientRect()
+      const { obstacles } = collectPanelObstacles(element, bounds)
+
+      if (previous.pinned) {
+        // Even docked panels should never overlap another panel on narrow screens.
+        const currentPoint = { x: rect.left - bounds.left, y: rect.top - bounds.top }
+        const checked = resolvePanelCollision(currentPoint, rect, bounds, obstacles, currentPoint)
+        if (checked.collidedIds.length && (Math.abs(checked.position.x - currentPoint.x) > 1 || Math.abs(checked.position.y - currentPoint.y) > 1)) {
+          const nudged = { ...checked.position, pinned: false }
+          currentPosition.current = nudged
+          setPosition(nudged)
+        }
+        return
+      }
+
+      const resolved = resolvePanelCollision(previous, rect, bounds, obstacles, previous)
+      const point = resolved.position
       if (point.x === previous.x && point.y === previous.y) return
       const next = { ...point, pinned: false }
       currentPosition.current = next
       setPosition(next)
       if (!drag.current?.moved) savePanelPosition(name, next)
     }
-    clamp()
-    const observer = new ResizeObserver(clamp)
+
+    function onSiblingLayout(event: Event) {
+      const detail = (event as CustomEvent<{ source?: PanelName }>).detail
+      if (detail?.source === name) return
+      resolveCurrent()
+    }
+
+    resolveCurrent()
+    const observer = new ResizeObserver(() => {
+      resolveCurrent()
+      notifySiblings(element)
+    })
     observer.observe(layout)
     observer.observe(element)
-    window.addEventListener('resize', clamp)
+    window.addEventListener('resize', resolveCurrent)
+    pane?.addEventListener(PANEL_LAYOUT_EVENT, onSiblingLayout)
     return () => {
       observer.disconnect()
-      window.removeEventListener('resize', clamp)
+      window.removeEventListener('resize', resolveCurrent)
+      pane?.removeEventListener(PANEL_LAYOUT_EVENT, onSiblingLayout)
       if (drag.current?.moved) savePanelPosition(name, currentPosition.current)
     }
-  }, [name])
+  }, [name, collapsed])
 
   useLayoutEffect(() => {
     const previous = snapFrom.current
     const element = panel.current
     snapFrom.current = null
-    if (!position.pinned || !previous || !element || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (!position.pinned || !previous || !element || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return
     const dock = element.getBoundingClientRect()
     snapAnimation.current = element.animate([
       { transform: `translate(${previous.left - dock.left}px, ${previous.top - dock.top}px)` },
       { transform: 'translate(0, 0)' },
     ], { duration: 180, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })
+    notifySiblings(element)
     return () => snapAnimation.current?.cancel()
   }, [position.pinned])
 
@@ -98,6 +160,8 @@ export function FloatingCanvasPanel({ name, className, children, onCanvasPointer
       start: { x: event.clientX, y: event.clientY },
       origin: { x: rect.left - bounds.left, y: rect.top - bounds.top },
       moved: false,
+      lastPulseAt: 0,
+      lastHitKey: '',
     }
     event.currentTarget.setPointerCapture(event.pointerId)
   }
@@ -108,10 +172,37 @@ export function FloatingCanvasPanel({ name, className, children, onCanvasPointer
     if (session?.pointerId !== event.pointerId) return
     const next = getPanelDragPosition(session.origin, session.start, { x: event.clientX, y: event.clientY }, session.moved)
     if (!next) return
-    const { bounds, rect } = measure()
+    const { element, bounds, rect } = measure()
     session.moved = true
     setDragging(true)
-    update({ ...clampPanelPosition(next, rect, bounds), pinned: false }, false)
+
+    const { obstacles, elements } = typeof element.closest === 'function'
+      ? collectPanelObstacles(element, bounds)
+      : { obstacles: [], elements: new Map<string, HTMLElement>() }
+    const previousPoint = currentPosition.current.pinned
+      ? { x: rect.left - bounds.left, y: rect.top - bounds.top }
+      : currentPosition.current
+    const resolved = obstacles.length
+      ? resolvePanelCollision(next, rect, bounds, obstacles, previousPoint)
+      : { position: clampPanelPosition(next, rect, bounds), collidedIds: [], impulse: null }
+
+    if (resolved.collidedIds.length && resolved.impulse) {
+      const hitKey = resolved.collidedIds.join(',')
+      const now = performance.now()
+      if (hitKey !== session.lastHitKey || now - session.lastPulseAt > 260) {
+        session.lastHitKey = hitKey
+        session.lastPulseAt = now
+        triggerCollisionFeedback(element, 'colliding', -resolved.impulse.dx, -resolved.impulse.dy)
+        for (const id of resolved.collidedIds) {
+          const target = elements.get(id)
+          if (target) triggerCollisionFeedback(target, 'bumped', resolved.impulse.dx, resolved.impulse.dy)
+        }
+      }
+    } else {
+      session.lastHitKey = ''
+    }
+
+    update({ ...resolved.position, pinned: false }, false)
   }
 
   function endDrag(event: PointerEvent<HTMLButtonElement>) {
@@ -120,16 +211,20 @@ export function FloatingCanvasPanel({ name, className, children, onCanvasPointer
     if (session?.pointerId !== event.pointerId) return
     drag.current = null
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
-    if (session.moved) savePanelPosition(name, currentPosition.current)
+    if (session.moved) {
+      savePanelPosition(name, currentPosition.current)
+      notifySiblings(panel.current)
+    }
     setDragging(false)
   }
 
   function togglePin() {
-    const { bounds, rect } = measure()
+    const { element, bounds, rect } = measure()
     const dock = clampPanelPosition({ x: rect.left - bounds.left, y: rect.top - bounds.top }, rect, bounds)
     const next = togglePanelPin(currentPosition.current, dock)
     if (next.pinned) snapFrom.current = rect
     update(next, true)
+    notifySiblings(element)
   }
 
   const PinIcon = position.pinned ? Pin : PinOff
@@ -137,8 +232,10 @@ export function FloatingCanvasPanel({ name, className, children, onCanvasPointer
   const gripLabel = gripLabels[name]
 
   return <div className={className ? `floating-canvas-panel ${className}` : 'floating-canvas-panel'} ref={panel}
-    role={name === 'top-capsule' ? 'group' : undefined} aria-label={name === 'top-capsule' ? '笔记本工具' : undefined} data-panel={name} data-pinned={position.pinned}
-    data-dragging={dragging} style={position.pinned ? undefined : { left: position.x, top: position.y }}>
+    role={name === 'top-capsule' ? 'group' : undefined} aria-label={name === 'top-capsule' ? '笔记本工具' : undefined}
+    data-panel={name} data-pinned={position.pinned} data-dragging={dragging}
+    data-collapsed={collapsed ? 'true' : undefined}
+    style={position.pinned ? undefined : { left: position.x, top: position.y }}>
     <div className="floating-panel-controls" onPointerDown={shield} onPointerMove={shield} onPointerUp={shield} onPointerCancel={shield}>
       <button type="button" className="floating-panel-grip" aria-label={gripLabel} title={gripLabel}
         onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}

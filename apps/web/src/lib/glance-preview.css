@@ -1,0 +1,312 @@
+.glance-overlay {
+  position: fixed;
+  z-index: 1200;
+  inset: 0;
+  background: rgba(20, 20, 18, 0.56);
+  backdrop-filter: blur(8px);
+  animation: ea-fade-in 190ms var(--ease-out-expo);
+}
+
+.glance-shell {
+  position: fixed;
+  z-index: 1201;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: min(calc(100vw - 96px), 1060px);
+  height: min(calc(100dvh - 64px), 820px);
+  transform: translate(-50%, -50%);
+  outline: none;
+  animation: ea-glance-in 240ms var(--ease-spring);
+  transition: width 260ms var(--ease-out-expo), height 260ms var(--ease-out-expo);
+}
+.glance-shell[data-expanded=true] {
+  width: min(calc(100vw - 76px), 1440px);
+  height: calc(100dvh - 32px);
+}
+
+@keyframes ea-glance-in {
+  from { opacity: 0; transform: translate(-50%, -48%) scale(0.95); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+
+.glance-window {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 16px;
+  background: var(--bg);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.34), 0 0 0 1px rgba(38, 37, 30, 0.12);
+}
+
+.glance-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.glance-badge {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: .7rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+}
+.glance-badge[data-tone=pdf] { background: #FDECEB; color: #C53030; }
+.glance-badge[data-tone=word] { background: #E9F2FF; color: #1D5EC4; }
+.glance-badge[data-tone=md] { background: #EEF2FF; color: #4338CA; }
+.glance-badge[data-tone=text] { background: #ECEFE9; color: #2F5D46; }
+.glance-badge[data-tone=media] { background: var(--accent-soft); color: var(--accent-hover); }
+
+.glance-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: .95rem;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.glance-meta {
+  flex: none;
+  color: var(--ink-secondary);
+  font-size: .78rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.glance-pdf-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline-start: 8px;
+  border-left: 1px solid var(--line);
+}
+.glance-mini-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  text-decoration: none;
+  cursor: pointer;
+}
+.glance-mini-btn:hover:not(:disabled) { background: var(--bg-subtle); }
+.glance-mini-btn:disabled { opacity: .4; cursor: default; }
+.glance-zoom-readout {
+  min-width: 44px;
+  height: 26px;
+  padding-inline: 5px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  color: var(--ink);
+  font-size: .75rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.glance-zoom-readout:hover { background: var(--line); }
+
+.glance-mobile-actions {
+  display: none;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Zen Browser style floating circular action rail outside the top-right edge */
+.glance-rail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+.glance-rail-btn {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92);
+  color: #26251E;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 150ms var(--ease-out-expo), background-color 140ms ease, box-shadow 140ms ease;
+}
+.glance-rail-btn:hover {
+  background: #fff;
+  transform: scale(1.07);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
+}
+.glance-rail-btn:active { transform: scale(0.96); }
+.glance-rail-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.glance-body {
+  min-height: 0;
+  overflow: auto;
+  padding: 22px;
+  background: #ECEBE5;
+}
+.glance-body[data-kind=image],
+.glance-body[data-kind=video],
+.glance-body[data-kind=audio] {
+  display: grid;
+  place-items: center;
+  background: #1B1B19;
+}
+
+.glance-media-stage {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+.glance-media-stage :is(img, video) {
+  max-width: 100%;
+  max-height: calc(100dvh - 160px);
+  border-radius: 8px;
+  object-fit: contain;
+}
+.glance-media-stage audio { width: min(460px, 90%); }
+
+.glance-status {
+  display: grid;
+  place-items: center;
+  min-height: 260px;
+  font-size: .9rem;
+}
+
+.glance-pdf-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+}
+.glance-pdf-page {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 240px;
+}
+.glance-pdf-page canvas {
+  display: block;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 6px 20px rgba(38, 37, 30, 0.14);
+}
+.glance-pdf-page-num {
+  margin-top: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(38, 37, 30, 0.08);
+  color: var(--ink-secondary);
+  font-size: .72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.glance-paper-sheet {
+  width: min(100%, 790px);
+  min-height: 100%;
+  margin-inline: auto;
+  padding: clamp(22px, 4vw, 44px);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink);
+  box-shadow: 0 6px 22px rgba(38, 37, 30, 0.09);
+}
+
+.glance-docx-content {
+  font-size: .95rem;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.glance-docx-content h1, .glance-docx-content h2, .glance-docx-content h3 {
+  margin: 1.25em 0 .5em;
+  line-height: 1.3;
+  font-weight: 680;
+}
+.glance-docx-content h1:first-child, .glance-docx-content h2:first-child, .glance-docx-content p:first-child { margin-top: 0; }
+.glance-docx-content p { margin: 0 0 .85em; }
+.glance-docx-content ul, .glance-docx-content ol { margin: 0 0 .9em; padding-left: 1.5em; }
+.glance-docx-content img { max-width: 100%; height: auto; border-radius: 6px; margin-block: 8px; }
+.glance-docx-content table { width: 100%; border-collapse: collapse; margin-block: 12px; font-size: .88rem; }
+.glance-docx-content th, .glance-docx-content td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; }
+.glance-docx-content th { background: var(--bg-subtle); font-weight: 620; }
+.glance-docx-content blockquote { margin: 0 0 1em; padding: 6px 14px; border-left: 3px solid var(--accent); background: var(--bg); color: var(--ink-secondary); }
+.glance-docx-content pre { padding: 12px; border-radius: 8px; background: var(--bg-subtle); overflow: auto; font: .84rem/1.55 var(--font-mono); }
+.glance-docx-content a { color: var(--accent); }
+
+.glance-text-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.glance-code-content {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: .84rem/1.6 var(--font-mono);
+  color: var(--ink);
+}
+
+.glance-fallback-sheet {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 12px;
+  text-align: center;
+  min-height: 340px;
+}
+.glance-fallback-icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.glance-fallback-sheet p { max-width: 420px; line-height: 1.6; }
+
+@media (width < 768px) {
+  .glance-shell, .glance-shell[data-expanded=true] {
+    width: calc(100vw - 16px);
+    height: calc(100dvh - 20px);
+    gap: 0;
+  }
+  .glance-rail { display: none; }
+  .glance-mobile-actions { display: flex; }
+  .glance-body { padding: 12px; }
+  .glance-header { padding-inline: 10px; gap: 6px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glance-overlay, .glance-shell { animation: none; transition: none; }
+  .glance-rail-btn { transition: none; }
+}

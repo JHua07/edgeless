@@ -4,8 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FloatingCanvasPanel } from './floating-canvas-panel'
 
 import {
-  clampPanelPosition, getPanelDragPosition, readPanelPosition, savePanelPosition, togglePanelPin,
+  clampPanelPosition, getPanelDragPosition, readPanelCollapsed, readPanelPosition,
+  savePanelCollapsed, savePanelPosition, togglePanelPin,
 } from './floating-canvas-panel-position'
+import { rectsOverlap, resolvePanelCollision } from './floating-panel-collision'
 
 const hooks = vi.hoisted(() => ({ slot: 0, values: [] as unknown[] }))
 vi.mock('react', async importOriginal => ({
@@ -137,13 +139,64 @@ describe('integrated panel controls', () => {
     },
   )
 
-  it('docks against the canvas edges with a single surface for each panel', () => {
+  it('docks top-capsule at top-left, toolbar at bottom-center, and defines collision bumper styles', () => {
     const css = readFileSync(new URL('./floating-canvas-panel.css', import.meta.url), 'utf8')
-    expect(css).toMatch(/\[data-panel=toolbar\]\[data-pinned=true\]\s*\{\s*bottom: 12px/)
-    expect(css).toMatch(/\[data-panel=style-panel\]\[data-pinned=true\]\s*\{\s*top: 68px; right: 12px/)
-    expect(css).toMatch(/\[data-panel=top-capsule\]\[data-pinned=true\]\s*\{\s*top: 12px/)
-    expect(css).toMatch(/\[data-pinned=true\]\s*\{\s*inset-inline: 0;\s*margin-inline: auto/)
+    expect(css).toMatch(/\[data-panel=top-capsule\]\[data-pinned=true\]\s*\{\s*top: 12px;\s*left: 12px/)
+    expect(css).toMatch(/\[data-panel=toolbar\]\[data-pinned=true\]\s*\{\s*bottom: 12px;\s*inset-inline: 0;\s*margin-inline: auto/)
+    expect(css).toMatch(/\[data-colliding=true\]/)
+    expect(css).toMatch(/\[data-bumped=true\]/)
     expect(css).toMatch(/\.floating-panel-controls\s*\{[^}]*\}/)
     expect(css.match(/\.floating-panel-controls\s*\{[^}]*\}/)?.[0]).not.toMatch(/border|background|shadow/)
+  })
+
+  it('persists panel collapse state per panel name', () => {
+    const storage = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key), setItem: storage.set.bind(storage) })
+    expect(readPanelCollapsed('top-capsule')).toBe(false)
+    expect(readPanelCollapsed('toolbar')).toBe(false)
+    savePanelCollapsed('top-capsule', true)
+    expect(readPanelCollapsed('top-capsule')).toBe(true)
+    expect(readPanelCollapsed('toolbar')).toBe(false)
+    savePanelCollapsed('toolbar', true)
+    expect(readPanelCollapsed('toolbar')).toBe(true)
+  })
+})
+
+describe('floating panel collision avoidance', () => {
+  const bounds = { width: 1200, height: 800 }
+  const topBar = { id: 'top-capsule', x: 12, y: 12, width: 520, height: 48 }
+  const bottomDock = { id: 'dock-0', x: 12, y: 748, width: 130, height: 40 }
+
+  it('allows free movement when no obstacle overlaps', () => {
+    const result = resolvePanelCollision({ x: 300, y: 200 }, { width: 320, height: 44 }, bounds, [topBar, bottomDock])
+    expect(result).toEqual({ position: { x: 300, y: 200 }, collidedIds: [], impulse: null })
+  })
+
+  it('prevents overlapping another toolbar, slides along the barrier, and emits a collision impulse', () => {
+    const draggedSize = { width: 320, height: 44 }
+    const result = resolvePanelCollision(
+      { x: 120, y: 40 },
+      draggedSize,
+      bounds,
+      [topBar, bottomDock],
+      { x: 120, y: 120 },
+    )
+    expect(result.collidedIds).toEqual(['top-capsule'])
+    expect(result.impulse).not.toBeNull()
+    expect(rectsOverlap({ ...result.position, ...draggedSize }, topBar, 8)).toBe(false)
+    expect(result.position).toEqual({ x: 120, y: 68 })
+  })
+
+  it('keeps dragged panels from colliding with the bottom-left status dock', () => {
+    const draggedSize = { width: 300, height: 44 }
+    const result = resolvePanelCollision(
+      { x: 20, y: 740 },
+      draggedSize,
+      bounds,
+      [topBar, bottomDock],
+      { x: 220, y: 740 },
+    )
+    expect(result.collidedIds).toEqual(['dock-0'])
+    expect(rectsOverlap({ ...result.position, ...draggedSize }, bottomDock, 8)).toBe(false)
   })
 })

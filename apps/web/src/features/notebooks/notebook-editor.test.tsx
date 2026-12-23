@@ -223,7 +223,7 @@ it('renders one desktop capsule with five groups, unique icon labels, and matchi
   const history = instance()(() => renderComponent(bar, SnapshotHistory) as ReactElement)
   const iconButtons = [bar, actions, history].flatMap(tree => elements(tree).filter(({ type }) => type === CapsuleButton))
   expect(iconButtons.map(({ props }) => props.label)).toEqual([
-    '收起侧栏', '返回笔记本列表', '切换到阅读模式', '全局搜索 (Ctrl+K)', '打开中转站',
+    '收起侧栏', '返回笔记本列表', '切换到阅读模式', '全局搜索 (Ctrl+K)', '打开中转站', '折叠工具栏',
     '置顶笔记本', '文件夹与标签', '移入回收站', '历史版本与快照',
   ])
   for (const { props } of iconButtons) {
@@ -236,6 +236,46 @@ it('renders one desktop capsule with five groups, unique icon labels, and matchi
     expect(byClass(tooltip, 'capsule-tooltip')?.props).toMatchObject({ role: 'tooltip', children: label })
   }
   expect(styles).toMatch(/\.editor-capsule\s*\{[^}]*flex-wrap:\s*nowrap/)
+})
+
+it('collapses the desktop main toolbar down to back, title, pages, mode toggle, and expand', () => {
+  const storage = new Map<string, string>()
+  vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key), setItem: storage.set.bind(storage) })
+  const { renderEditor } = openNotebook(1280)
+  const expanded = renderEditor()
+  const collapseBtn = elements(expanded).find(({ type, props }) => type === CapsuleButton && props.label === '折叠工具栏')!
+  click(button(CapsuleButton(collapseBtn.props as Parameters<typeof CapsuleButton>[0]), '折叠工具栏'))
+  expect(storage.get('edgeless:canvas-panel:top-capsule:collapsed')).toBe('true')
+
+  const collapsed = renderEditor()
+  const bar = byClass(collapsed, 'editor-capsule')!
+  expect(bar.props.collapsed).toBe(true)
+  const labels = elements(bar).filter(({ type }) => type === CapsuleButton).map(({ props }) => props.label)
+  expect(labels).toEqual(['返回笔记本列表', '切换到阅读模式', '展开工具栏'])
+  expect(byClass(bar, 'capsule-title')).toBeDefined()
+  expect(byClass(bar, 'capsule-pages-host')).toBeDefined()
+  expect(canvas(collapsed).props).toMatchObject({
+    commandTarget: null, pdfTarget: null, transferTarget: null, zoomTarget: null, historyTarget: null, actionsTarget: null,
+  })
+
+  const expandBtn = elements(bar).find(({ type, props }) => type === CapsuleButton && props.label === '展开工具栏')!
+  click(button(CapsuleButton(expandBtn.props as Parameters<typeof CapsuleButton>[0]), '展开工具栏'))
+  expect(storage.get('edgeless:canvas-panel:top-capsule:collapsed')).toBe('false')
+  expect(byClass(renderEditor(), 'editor-capsule')?.props.collapsed).toBe(false)
+})
+
+it('renders a sidebar transfer station entry and animates sidebar collapse without unmounting', () => {
+  const { renderWorkspace } = openNotebook(1280)
+  const workspace = renderWorkspace()
+  const sidebar = elements(workspace).find(({ type }) => type === 'aside' && true)!
+  expect(sidebar.props.id).toBe('workspace-sidebar')
+  expect(sidebar.props['data-collapsed']).toBeUndefined()
+  expect(sidebar.props.inert).toBe(false)
+  const transferEntry = byClass(sidebar, 'sidebar-transfer-entry')!
+  expect(transferEntry).toBeDefined()
+  expect(transferEntry.props['aria-expanded']).toBe(false)
+  expect(styles).toMatch(/\.sidebar\[data-collapsed=true\]/)
+  expect(styles).toMatch(/\.sidebar-inner\s*\{[^}]*transition:/)
 })
 
 it('shows live zoom and sends each capsule popover action to the canvas editor', () => {

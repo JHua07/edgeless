@@ -6,6 +6,7 @@ export type PanelPosition = Point & { pinned: boolean }
 const docked: PanelPosition = { pinned: true, x: 0, y: 0 }
 const margin = 8
 const storageKey = (name: PanelName) => `edgeless:canvas-panel:${name}`
+const collapsedKey = (name: PanelName) => `edgeless:canvas-panel:${name}:collapsed`
 
 export function readPanelPosition(name: PanelName): PanelPosition {
   try {
@@ -30,10 +31,26 @@ export function savePanelPosition(name: PanelName, position: PanelPosition) {
   }
 }
 
+export function readPanelCollapsed(name: PanelName): boolean {
+  try {
+    return globalThis.localStorage?.getItem(collapsedKey(name)) === 'true'
+  } catch {
+    return false
+  }
+}
+
+export function savePanelCollapsed(name: PanelName, collapsed: boolean) {
+  try {
+    globalThis.localStorage?.setItem(collapsedKey(name), String(collapsed))
+  } catch {
+    // Optional preference.
+  }
+}
+
 export function clampPanelPosition(point: Point, panel: Size, bounds: Size): Point {
   return {
-    x: Math.max(margin, Math.min(point.x, bounds.width - panel.width - margin)),
-    y: Math.max(margin, Math.min(point.y, bounds.height - panel.height - margin)),
+    x: Math.max(margin, Math.min(point.x, Math.max(margin, bounds.width - panel.width - margin))),
+    y: Math.max(margin, Math.min(point.y, Math.max(margin, bounds.height - panel.height - margin))),
   }
 }
 

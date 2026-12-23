@@ -1,12 +1,13 @@
 import type { Asset, DropWithAsset } from '@edgeless/shared'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
-import { ArrowUpRight, Download, Move, Pin, Send, Upload } from 'lucide-react'
+import { ArrowUpRight, Download, Eye, Move, Pin, Send, Upload } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { ClipboardEvent, FormEvent } from 'react'
 import { api, publicAssetUrl } from '../../api'
+import { classifyDocument, documentBadge, isDocumentCardKind, isGlancePreviewable, loadPdfThumbnail } from '../../lib/document-preview'
 import { assetMarkdown, fileIcon, formatBytes, formatTime, maxAssetSize } from '../../lib/files'
-import { MediaPreview } from '../../lib/media-preview'
+import { GlancePreview } from '../../lib/glance-preview'
 import { assetsKey, refreshDropAssets, usePublicImageOrigin } from '../gallery/asset-queries'
 import { initDeviceDrop, sendDropFile } from './drop-actions'
 import type { InsertCanvasDrop } from './drop-actions'
@@ -249,7 +250,7 @@ export function TransferStation({ sync, insertOnCanvas, focusDrop }: {
             catch { report('无法放入画布，请重试。', true) }
           } : undefined} />)}
       </ul>
-      {preview && <MediaPreview id={preview.id} name={preview.originalName} mime={preview.mime} onClose={() => setPreview(null)} />}
+      {preview && <GlancePreview id={preview.id} name={preview.originalName} mime={preview.mime} size={preview.size} onClose={() => setPreview(null)} />}
     </section>
   )
 }
@@ -261,13 +262,28 @@ function DropCard({ drop, progress, origin, onCopy, onPreview, onPublic, onPin, 
   onPin: () => Promise<void>; onDelete: () => Promise<void>; onInsert?: () => void
 }) {
   const [busy, setBusy] = useState(false)
+  const [pdfThumb, setPdfThumb] = useState<{ dataUrl: string, pageCount: number } | null>(null)
   const asset = drop.asset
   const name = drop.fileName ?? asset?.originalName ?? '文件'
   const image = drop.kind === 'image'
   const size = asset?.size ?? drop.fileSize
   const href = asset && origin !== undefined ? publicAssetUrl(asset, origin) : null
-  const Icon = fileIcon(asset?.mime ?? (image ? 'image/' : ''))
+  const mime = asset?.mime ?? (image ? 'image/' : '')
+  const docKind = classifyDocument(name, mime)
+  const docBadge = documentBadge(docKind)
+  const isDoc = !image && isDocumentCardKind(docKind)
+  const canPreview = Boolean(asset && isGlancePreviewable(docKind))
+  const Icon = fileIcon(mime)
   const canInsert = Boolean(onInsert && drop.status === 'ready' && (drop.textContent || asset))
+
+  useEffect(() => {
+    if (!asset || docKind !== 'pdf') return
+    let cancelled = false
+    void loadPdfThumbnail(asset.id).then(data => {
+      if (!cancelled) setPdfThumb(data)
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [asset, docKind])
   async function run(action: () => Promise<void>) {
     setBusy(true)
     try { await action() } finally { setBusy(false) }
@@ -287,6 +303,23 @@ function DropCard({ drop, progress, origin, onCopy, onPreview, onPublic, onPin, 
         {asset && image && <button className="drop-thumb" aria-label={`预览 ${name}`} onClick={() => onPreview(asset)}>
           <img loading="lazy" draggable={false} src={api.assetContentUrl(asset.id, 'thumb')} alt={name} />
         </button>}
+        {asset && isDoc && (
+          <button type="button" className="drop-doc-thumb" data-tone={docBadge.tone}
+            aria-label={`小窗预览 ${name}`} onClick={() => onPreview(asset)}>
+            <span className="drop-doc-badge" data-tone={docBadge.tone}>{docBadge.label}</span>
+            {pdfThumb ? (
+              <>
+                <img src={pdfThumb.dataUrl} alt="" draggable={false} />
+                <span className="drop-doc-pages">{pdfThumb.pageCount} 页</span>
+              </>
+            ) : (
+              <div className="drop-doc-placeholder">
+                <Icon size={20} aria-hidden="true" />
+                <span>点击小窗查看文档</span>
+              </div>
+            )}
+          </button>
+        )}
         <div className="file-label">
           <Icon size={17} aria-hidden="true" />
           <div><strong>{name}</strong>{size !== null && <p className="muted">{formatBytes(size)}</p>}</div>
@@ -309,6 +342,7 @@ function DropCard({ drop, progress, origin, onCopy, onPreview, onPublic, onPin, 
           </button>}
           {image && href && <button onClick={() => onCopy(assetMarkdown(name, href))}>复制 Markdown</button>}
           {image && asset.visibility === 'private' && <button onClick={() => onPublic(asset)}><ArrowUpRight size={13} />转公开图床</button>}
+          {canPreview && !image && <button onClick={() => onPreview(asset)}><Eye size={13} />小窗预览</button>}
           <a href={api.assetContentUrl(asset.id, 'raw')} download={name}><Download size={13} />下载</a>
         </>}
         {canInsert && <button onClick={onInsert}><Move size={13} />放入画布</button>}

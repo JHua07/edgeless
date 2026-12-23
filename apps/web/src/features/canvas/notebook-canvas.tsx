@@ -28,7 +28,6 @@ import { CanvasBottomLeftDock } from './canvas-bottom-left-dock'
 import type { CanvasSyncStatus } from './canvas-bottom-left-dock'
 import { shapeUtils, syncedShapeUtils } from './shape-utils'
 import { mindmapShapeVisibility } from './shapes/mindmap/mindmap-actions'
-import { isPdfFile } from './shapes/pdf/pdf-range'
 
 const assets = createEdgelessAssetStore()
 const editComponents = {
@@ -47,7 +46,9 @@ const readComponents = {
   ContextMenu: null,
   PageMenu: ReadonlyPageMenu,
 } satisfies TLComponents
-const desktopMenu = { MenuPanel: null, MainMenu: null, PageMenu: null, QuickActions: null, ActionsMenu: null } satisfies TLComponents
+const desktopMenu = {
+  MenuPanel: null, MainMenu: null, PageMenu: null, QuickActions: null, ActionsMenu: null, StylePanel: null, TopPanel: null,
+} satisfies TLComponents
 const desktopEditComponents = { ...editComponents, ...desktopMenu }
 const desktopReadComponents = { ...readComponents, ...desktopMenu }
 const overrides: TLUiOverrides = {
@@ -66,7 +67,7 @@ const options: Partial<TldrawOptions> = {
     if (info.source !== 'native-event') return
     const { editor, clipboardData, point } = info
     const files = Array.from(clipboardData?.files ?? [])
-    if (!files.some(isPdfFile)) return
+    if (!files.some(file => !file.type.startsWith('image/'))) return
     if (!editor.getIsReadonly()) void editor.putExternalContent({ type: 'files', files, point })
     return false
   },

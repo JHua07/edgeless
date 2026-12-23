@@ -1,6 +1,6 @@
 import type { CanvasBackground, DropWithAsset, Folder, Notebook } from '@edgeless/shared'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Archive, BookOpen, ChevronDown, Download, Ellipsis, History, Inbox, PanelLeft, Pencil, Search } from 'lucide-react'
+import { ArrowLeft, Archive, BookOpen, ChevronDown, ChevronsLeft, ChevronsRight, Download, Ellipsis, History, Inbox, PanelLeft, Pencil, Search } from 'lucide-react'
 import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode, Ref } from 'react'
 import { api, HttpError } from '../../api'
@@ -8,6 +8,7 @@ import type { CanvasExport, CanvasExportFormat } from '../canvas/canvas-export'
 import { CanvasBottomLeftDock, syncMessages } from '../canvas/canvas-bottom-left-dock'
 import type { CanvasSyncStatus } from '../canvas/canvas-bottom-left-dock'
 import { FloatingCanvasPanel } from '../canvas/floating-canvas-panel'
+import { readPanelCollapsed, savePanelCollapsed } from '../canvas/floating-canvas-panel-position'
 import type { InsertCanvasDrop } from '../drops/drop-actions'
 import { CapsuleButton, CapsulePopover } from './editor-capsule'
 import { NotebookActions } from './notebook-actions'
@@ -51,6 +52,7 @@ export function NotebookEditor({
     refetchInterval: 30_000,
   })
   const [mode, setMode] = useState<'read' | 'edit'>(mobile ? 'read' : 'edit')
+  const [capsuleCollapsed, setCapsuleCollapsed] = useState(() => readPanelCollapsed('top-capsule'))
   const [mobileDialog, setMobileDialog] = useState<'menu' | 'history' | null>(null)
   const overflowTrigger = useRef<HTMLButtonElement>(null)
   const [transferTarget, setTransferTarget] = useState<HTMLDivElement | null>(null)
@@ -146,7 +148,32 @@ export function NotebookEditor({
       }}>导出 {format.toUpperCase()}</button>)
   }
 
-  const capsuleContents = <>
+  const toggleCapsuleCollapsed = () => {
+    const next = !capsuleCollapsed
+    setCapsuleCollapsed(next)
+    savePanelCollapsed('top-capsule', next)
+  }
+
+  const collapsedCapsule = Boolean(available && capsuleCollapsed)
+  const capsuleContents = collapsedCapsule ? <>
+    <div className="capsule-group capsule-document" role="group" aria-label="笔记本导航">
+      <CapsuleButton label="返回笔记本列表" onClick={onBack}><ArrowLeft size={17} aria-hidden="true" /></CapsuleButton>
+      <div className="capsule-title">
+        {available && !readOnly ? <NotebookTitle notebook={notebook} />
+          : <h1 title={notebook?.title}>{notebook?.title ?? '笔记本'}</h1>}
+      </div>
+      <div className="capsule-command-host capsule-pages-host" ref={setPagesTarget} />
+    </div>
+    <div className="capsule-group capsule-workspace" role="group" aria-label="模式与展开">
+      <CapsuleButton label={readOnly ? '切换到编辑模式' : '切换到阅读模式'} aria-pressed={readOnly}
+        onClick={() => setMode(readOnly ? 'edit' : 'read')}>
+        {readOnly ? <Pencil size={17} aria-hidden="true" /> : <BookOpen size={17} aria-hidden="true" />}
+      </CapsuleButton>
+      <CapsuleButton label="展开工具栏" aria-expanded={false} onClick={toggleCapsuleCollapsed}>
+        <ChevronsRight size={17} aria-hidden="true" />
+      </CapsuleButton>
+    </div>
+  </> : <>
     <div className="capsule-group capsule-document" role="group" aria-label="笔记本导航">
       <CapsuleButton label={sidebarLabel} aria-expanded={sidebarOpen}
         aria-controls={sidebarOpen ? 'workspace-sidebar' : undefined} onClick={onToggleSidebar}>
@@ -201,6 +228,9 @@ export function NotebookEditor({
         aria-controls={drawerOpen ? 'drop-drawer' : undefined} onClick={onToggleDrawer}>
         <Inbox size={17} aria-hidden="true" />
       </CapsuleButton>
+      {available && <CapsuleButton label="折叠工具栏" aria-expanded={true} onClick={toggleCapsuleCollapsed}>
+        <ChevronsLeft size={17} aria-hidden="true" />
+      </CapsuleButton>}
     </div>
   </>
 
@@ -227,7 +257,7 @@ export function NotebookEditor({
           </button>}
         </div>
       </header> : <header className="topbar editor-capsule-header" data-floating={Boolean(available)}>
-        {available ? <FloatingCanvasPanel name="top-capsule" className="editor-capsule">{capsuleContents}</FloatingCanvasPanel>
+        {available ? <FloatingCanvasPanel name="top-capsule" className="editor-capsule" collapsed={collapsedCapsule}>{capsuleContents}</FloatingCanvasPanel>
           : <div className="editor-capsule" role="group" aria-label="笔记本工具">{capsuleContents}</div>}
       </header>}
       {mobile && showCommands && <div className="mobile-editor-strip" role="group" aria-label="画布编辑工具">
@@ -294,10 +324,13 @@ export function NotebookEditor({
             {!mobile && <CanvasBottomLeftDock syncStatus={syncStatus} />}
           </>}>
             <NotebookCanvas notebookId={id} title={notebook.title} readOnly={readOnly}
-              transferTarget={showCommands ? transferTarget : null} commandTarget={showCommands ? commandTarget : null}
-              pdfTarget={showCommands ? (mobile ? commandTarget : pdfTarget) : null} mobile={mobile} zoomTarget={mobile ? null : zoomTarget}
-              pagesTarget={mobile ? null : pagesTarget} historyTarget={!mobile && showCommands ? historyTarget : null}
-              actionsTarget={!mobile && showCommands ? actionsTarget : null}
+              transferTarget={showCommands && !collapsedCapsule ? transferTarget : null}
+              commandTarget={showCommands && !collapsedCapsule ? commandTarget : null}
+              pdfTarget={showCommands && !collapsedCapsule ? (mobile ? commandTarget : pdfTarget) : null}
+              mobile={mobile} zoomTarget={mobile || collapsedCapsule ? null : zoomTarget}
+              pagesTarget={mobile ? null : pagesTarget}
+              historyTarget={!mobile && showCommands && !collapsedCapsule ? historyTarget : null}
+              actionsTarget={!mobile && showCommands && !collapsedCapsule ? actionsTarget : null}
               restoreGeneration={notebook.restoreGeneration} initialViewport={notebook.viewport}
               initialViewportSeq={notebook.viewportSeq ?? 0} canvasBackground={background}
               onSyncStatusChange={setSyncStatus} onExportReady={onExportReady}

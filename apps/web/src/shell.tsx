@@ -253,7 +253,7 @@ function Workspace({ session, onSignOut }: ShellProps) {
       {!mobile && sidebarOpen && (
         <aside className="sidebar" id="workspace-sidebar">
           <div className="brand"><span className="brand-icon"><Layers2 size={18} aria-hidden="true" /></span>Edgeless</div>
-          {searchButton}
+          {!editorId && searchButton}
           {filtersNav}
           {showNotebooks && <section className="sidebar-notebooks" aria-label="笔记本列表">
             {listFeedback ?? <NotebookList notebooks={list.data ?? []} folders={folders} compact selected={editorId}
@@ -284,8 +284,8 @@ function Workspace({ session, onSignOut }: ShellProps) {
           <main ref={mainPane} tabIndex={-1} onScroll={event => setMainScrolled(event.currentTarget.scrollTop > 0)}
             className={`main-pane ${editorId ? 'editor-pane' : showNotebooks ? 'notebooks-pane'
             : view === 'settings' ? 'settings-pane' : ''}`}>
-            {editorId && <NotebookEditor key={editorId} id={editorId} folders={folders} mobile={mobile} leading={sidebarToggle}
-              trailing={!mobile && <>{searchButton}{drawerToggle}</>}
+            {editorId && <NotebookEditor key={editorId} id={editorId} folders={folders} mobile={mobile} sidebarOpen={sidebarOpen}
+              onToggleSidebar={toggleSidebar}
               onOpenSearch={openSearch} onToggleDrawer={toggleDrawer} drawerOpen={drawerOpen} drawerToggleRef={drawerToggleRef}
               onBack={closeEditor} onRemove={closeRemovedNotebook}
               confirmRemove={confirmRemove} onUnsyncedRiskChange={onUnsyncedRiskChange}
@@ -303,12 +303,12 @@ function Workspace({ session, onSignOut }: ShellProps) {
             )}
           </main>
           {drawerOpen && (!mobile || editorId !== null) && (
-            <aside className="drawer" id="drop-drawer" aria-label="中转站">
+            <aside className={`drawer${editorId && !mobile ? ' drawer-editor' : ''}`} id="drop-drawer" aria-label="中转站">
               <header className="drawer-header">
                 <h2>中转站</h2>
-                <button type="button" className="icon-button" ref={drawerCloseRef} aria-label="关闭中转站" onClick={dismissDrawer}>
+                {(mobile || !editorId) && <button type="button" className="icon-button" ref={drawerCloseRef} aria-label="关闭中转站" onClick={dismissDrawer}>
                   <X size={19} aria-hidden="true" />
-                </button>
+                </button>}
               </header>
               <TransferStation sync={drops} insertOnCanvas={editorId ? insertOnCanvas : null} focusDrop={focusDrop} />
             </aside>

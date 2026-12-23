@@ -1,17 +1,18 @@
 import { EDGELESS_MARKDOWN_SHAPE_TYPE, EDGELESS_MINDMAP_SHAPE_TYPE, EDGELESS_TABLE_SHAPE_TYPE } from '@edgeless/shared'
-import { GitFork, Link2, Table2 } from 'lucide-react'
+import { GitFork, Link2, ListTree, Table2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { createShapeId, useEditor, useToasts, useValue } from 'tldraw'
 import type { VecLike } from 'tldraw'
 import { WorkspaceDialog } from '../notebooks/workspace-dialog'
+import { CanvasCommandButton, MarkdownIcon } from './canvas-command-button'
 import { insertLinkCard, linkErrorMessage } from './shapes/link-card/link-actions'
 import { markdownSize } from './shapes/markdown/markdown-shape'
 import { addMindmapNode, insertMindmap, organizeMindmap, registerMindmapEffects } from './shapes/mindmap/mindmap-actions'
 import { focusCanvas } from './shapes/shape-content'
 import { tableSize } from './shapes/table/table-shape'
 
-export function CanvasCommands({ target }: { target: HTMLElement | null }) {
+export function CanvasCommands({ target, mobile }: { target: HTMLElement | null, mobile: boolean }) {
   const editor = useEditor()
   const { addToast, removeToast } = useToasts()
   const selected = useValue('selected mindmap node', () => {
@@ -86,23 +87,26 @@ export function CanvasCommands({ target }: { target: HTMLElement | null }) {
 
   if (!target) return null
   return createPortal(<>
-    <button type="button" className="button" disabled={readonly} onClick={() => {
+    <CanvasCommandButton mobile={mobile} label="插入思维导图" mobileLabel="思维导图" disabled={readonly}
+      icon={<GitFork size={17} aria-hidden="true" />} mobileIcon={<GitFork size={15} aria-hidden="true" />} onClick={() => {
       insertMindmap(editor)
       focusCanvas(editor)
-    }}><GitFork size={15} aria-hidden="true" />思维导图</button>
-    <button type="button" className="button canvas-organize-mindmap" disabled={readonly || !selected} onClick={() => {
+    }} />
+    <CanvasCommandButton mobile={mobile} label="自动整理导图" mobileLabel="整理导图" disabled={readonly || !selected}
+      icon={<ListTree size={17} aria-hidden="true" />} mobileIcon={false} onClick={() => {
       if (!selected) return
       editor.markHistoryStoppingPoint('organize mindmap')
       editor.run(() => organizeMindmap(editor, selected.props.treeId))
       focusCanvas(editor)
-    }}>整理导图</button>
-    <button type="button" className="button" disabled={readonly}
-      onClick={() => insertCard(EDGELESS_MARKDOWN_SHAPE_TYPE, markdownSize)}>Markdown</button>
-    <button type="button" className="button" disabled={readonly}
-      onClick={() => insertCard(EDGELESS_TABLE_SHAPE_TYPE, tableSize)}><Table2 size={15} aria-hidden="true" />表格</button>
-    <button type="button" className="button" disabled={readonly} ref={linkTrigger} onClick={() => setLinkUrl('')}>
-      <Link2 size={15} aria-hidden="true" />链接卡片
-    </button>
+    }} />
+    <CanvasCommandButton mobile={mobile} label="插入 Markdown 卡片" mobileLabel="Markdown" disabled={readonly}
+      icon={<MarkdownIcon />} mobileIcon={false} onClick={() => insertCard(EDGELESS_MARKDOWN_SHAPE_TYPE, markdownSize)} />
+    <CanvasCommandButton mobile={mobile} label="插入表格" mobileLabel="表格" disabled={readonly}
+      icon={<Table2 size={17} aria-hidden="true" />} mobileIcon={<Table2 size={15} aria-hidden="true" />}
+      onClick={() => insertCard(EDGELESS_TABLE_SHAPE_TYPE, tableSize)} />
+    <CanvasCommandButton mobile={mobile} label="插入链接卡片" mobileLabel="链接卡片" disabled={readonly}
+      icon={<Link2 size={17} aria-hidden="true" />} mobileIcon={<Link2 size={15} aria-hidden="true" />}
+      ref={linkTrigger} onClick={() => setLinkUrl('')} />
     {linkUrl !== null && <WorkspaceDialog title="添加链接卡片" returnFocus={linkTrigger.current} close={() => setLinkUrl(null)}>
       <form className="canvas-link-dialog" onSubmit={event => {
         event.preventDefault()

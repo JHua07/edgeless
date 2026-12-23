@@ -4,6 +4,7 @@ import { Archive, ChevronRight, Ellipsis, FolderInput, Pencil, Pin, RotateCcw, T
 import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api } from '../../api'
+import { CapsuleButton } from './editor-capsule'
 import { useNotebookCache } from './queries'
 import { WorkspaceDialog } from './workspace-dialog'
 
@@ -65,12 +66,12 @@ export function NotebookActions({ notebook, folders, editor = false, menu, onRem
     <>
       {editor && !trashed && (
         <>
-          <button type="button" className="icon-button" aria-label={pinLabel} title={pinLabel}
-            aria-pressed={notebook.pinned} disabled={busy} onClick={togglePin}><Pin size={17} /></button>
-          <button type="button" className="icon-button" aria-label={actionTitles.organize} title={actionTitles.organize}
-            disabled={busy} onClick={event => open('organize', event.currentTarget)}><Tags size={17} /></button>
-          <button type="button" className="icon-button" aria-label={actionTitles.trash} title={actionTitles.trash}
-            disabled={busy} onClick={event => open('trash', event.currentTarget)}><Archive size={17} /></button>
+          <CapsuleButton label={notebook.pinned ? '取消置顶' : '置顶笔记本'}
+            aria-pressed={notebook.pinned} disabled={busy} onClick={togglePin}><Pin size={17} aria-hidden="true" /></CapsuleButton>
+          <CapsuleButton label={actionTitles.organize} disabled={busy} aria-haspopup="dialog"
+            onClick={event => open('organize', event.currentTarget)}><Tags size={17} aria-hidden="true" /></CapsuleButton>
+          <CapsuleButton label={actionTitles.trash} className="capsule-danger" disabled={busy} aria-haspopup="dialog"
+            onClick={event => open('trash', event.currentTarget)}><Trash2 size={17} aria-hidden="true" /></CapsuleButton>
         </>
       )}
       {editor && trashed && (
@@ -86,7 +87,7 @@ export function NotebookActions({ notebook, folders, editor = false, menu, onRem
           <Ellipsis size={18} />
         </button>
       )}
-      {!action && error}
+      {!action && (editor && !trashed && error ? <div className="capsule-action-error">{error}</div> : error)}
       {action && (
         <WorkspaceDialog title={actionTitles[action]} returnFocus={menu?.returnFocus ?? trigger.current} busy={busy}
           close={action === 'menu' && menu ? menu.close : finishAction} description={

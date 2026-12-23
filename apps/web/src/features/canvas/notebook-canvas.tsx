@@ -20,12 +20,15 @@ import { CanvasInteractionMode, ReadonlyPageMenu } from './canvas-interaction-mo
 import { CanvasViewportSync } from './canvas-viewport'
 import { CanvasSyncActivity, CanvasSyncSocket } from './canvas-sync-activity'
 import type { CanvasTransferProps } from './canvas-transfer'
+import { DraggableCanvasToolbar, DraggableStylePanel } from './floating-canvas-panel'
 import { shapeUtils, syncedShapeUtils } from './shape-utils'
 import { mindmapShapeVisibility } from './shapes/mindmap/mindmap-actions'
 import { isPdfFile } from './shapes/pdf/pdf-range'
 
 const assets = createEdgelessAssetStore()
-const editComponents = { Background: NotebookCanvasBackground, Grid: null } satisfies TLComponents
+const editComponents = {
+  Background: NotebookCanvasBackground, Grid: null, Toolbar: DraggableCanvasToolbar, StylePanel: DraggableStylePanel,
+} satisfies TLComponents
 const readComponents = {
   ...editComponents,
   Toolbar: null,
@@ -70,6 +73,8 @@ type CanvasProps = CanvasTransferProps & {
   canvasBackground: CanvasBackground
   readOnly: boolean
   commandTarget: HTMLElement | null
+  pdfTarget: HTMLElement | null
+  mobile: boolean
   title: string
   onUnsyncedRiskChange: (hasRisk: boolean) => void
   onSyncStatusChange: (status: CanvasSyncStatus) => void
@@ -98,7 +103,7 @@ export default function NotebookCanvas(props: CanvasProps) {
   )
 }
 
-function CanvasSession({ notebookId, restoreGeneration, initialViewport, initialViewportSeq, canvasBackground, readOnly, commandTarget, title,
+function CanvasSession({ notebookId, restoreGeneration, initialViewport, initialViewportSeq, canvasBackground, readOnly, commandTarget, pdfTarget, mobile, title,
   onUnsyncedRiskChange, onSyncStatusChange, onExportReady, retry, ...transfer }: CanvasProps & { retry: () => void }) {
   const client = useQueryClient()
   const [pending, setPending] = useState(false)
@@ -221,8 +226,8 @@ function CanvasSession({ notebookId, restoreGeneration, initialViewport, initial
               <CanvasInteractionMode readOnly={readOnly} />
               <CanvasViewportSync notebookId={notebookId} restoreGeneration={restoreGeneration}
                 initialViewport={initialViewport} initialViewportSeq={initialViewportSeq} />
-              <CanvasTransfer {...transfer} commandTarget={commandTarget} />
-              <CanvasCommands target={commandTarget} />
+              <CanvasTransfer {...transfer} pdfTarget={pdfTarget} mobile={mobile} />
+              <CanvasCommands target={commandTarget} mobile={mobile} />
               <CanvasExportBridge title={title} onExportReady={onExportReady} />
             </Tldraw>
           </CanvasBackgroundMode.Provider>

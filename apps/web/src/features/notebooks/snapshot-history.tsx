@@ -4,6 +4,7 @@ import { History } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { api } from '../../api'
 import { formatTime } from '../../lib/files'
+import { CapsuleButton } from './editor-capsule'
 import { notebookKey, useNotebookCache } from './queries'
 import { WorkspaceDialog } from './workspace-dialog'
 
@@ -21,9 +22,9 @@ export function SnapshotHistory({ notebookId, synced }: { notebookId: string, sy
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   return <>
-    <button type="button" className="button" ref={trigger} onClick={() => setOpen(true)}>
-      <History size={15} aria-hidden="true" />历史版本
-    </button>
+    <CapsuleButton label="历史版本与快照" ref={trigger} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <History size={17} aria-hidden="true" />
+    </CapsuleButton>
     {open && <SnapshotHistoryDialog notebookId={notebookId} trigger={trigger.current} close={() => setOpen(false)} synced={synced} />}
   </>
 }

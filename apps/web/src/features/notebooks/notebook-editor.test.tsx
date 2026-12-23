@@ -4,10 +4,11 @@ import { Children, isValidElement } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Shell } from '../../shell'
+import { CapsuleButton, CapsulePopover, CapsuleTooltip } from './editor-capsule'
 import { NotebookActions } from './notebook-actions'
 import { NotebookEditor } from './notebook-editor'
 import { NotebookList } from './notebook-list'
-import { SnapshotHistoryDialog } from './snapshot-history'
+import { SnapshotHistory, SnapshotHistoryDialog } from './snapshot-history'
 import { WorkspaceDialog } from './workspace-dialog'
 import { SearchDialog } from '../search/search-dialog'
 
@@ -26,6 +27,7 @@ vi.mock('react', async importOriginal => ({
   useState: (value: unknown) => hooks.nextSlot!(() => typeof value === 'function' ? value() : value),
   useRef: (value: unknown) => hooks.nextSlot!(() => ({ current: value }))[0],
   useEffect: () => {},
+  useId: () => 'test-popover',
   useCallback: (callback: unknown) => callback,
   useSyncExternalStore: (_: unknown, snapshot: () => unknown) => snapshot(),
 }))
@@ -151,140 +153,118 @@ it('reveals one horizontally scrollable editing strip and removes it on return t
   expect(byClass(reading, 'mobile-editor-strip')).toBeUndefined()
 })
 
-it('keeps desktop background and functional export controls when switching to reading', async () => {
-  const { renderEditor } = openNotebook(768)
-  const editing = renderEditor()
-  expect(canvas(editing).props.readOnly).toBe(false)
-  expect(byClass(editing, 'canvas-command-bar')).toBeDefined()
-  expect(byType(editing, 'h1')).toBeUndefined()
-  click(button(editing, '阅读'))
-  const reading = renderEditor()
-  expect(canvas(reading).props.readOnly).toBe(true)
-  expect(byClass(reading, 'canvas-command-bar')).toBeUndefined()
-  expect(byType(reading, 'h1')?.props.children).toBe(notebook.title)
-  expect(byClass(reading, 'canvas-background-picker')).toBeDefined()
-  const exportCanvas = vi.fn(async (_format: string) => true)
-  const registerExport = canvas(reading).props.onExportReady as (action: typeof exportCanvas) => void
-  registerExport(exportCanvas)
-  const exportMenu = byClass(renderEditor(), 'canvas-export-menu')
-  for (const format of ['PNG', 'SVG', 'PDF']) {
-    const option = button(exportMenu, `导出 ${format}`)
-    expect(option.props.disabled).toBe(false)
-    click(option, { closest: () => null })
-    await Promise.resolve()
-  }
-  expect(exportCanvas.mock.calls).toEqual([['png'], ['svg'], ['pdf']])
-})
+function renderComponent<P>(root: ReactNode, component: (props: P) => ReactElement) {
+  return component(byType(root, component)!.props as P)
+}
 
-it('opens the desktop ribbon on 开始 with persistent quick controls and editing selected', () => {
-  const { renderEditor } = openNotebook(768)
-  const ribbon = byClass(renderEditor(), 'editor-ribbon')!
-  const chrome = byClass(ribbon, 'ribbon-chrome')!
-  const tabs = byClass(chrome, 'ribbon-tabs')!
-  expect(tabs.props.role).toBe('tablist')
-  expect(elements(tabs).filter(({ props }) => props.role === 'tab').map(({ props }) =>
-    [props.children, props['aria-selected'], props.tabIndex])).toEqual([
-    ['开始', true, 0], ['插入', false, -1], ['页面', false, -1], ['文件', false, -1],
+function openPopover(editor: ReactNode, name: string) {
+  const props = elements(editor).find(element => element.type === CapsulePopover && element.props.label === name)!
+    .props as Parameters<typeof CapsulePopover>[0]
+  const render = instance()
+  const view = () => render(() => CapsulePopover(props))
+  const renderTrigger = () => renderComponent(view(), CapsuleButton)
+  const trigger = () => button(renderTrigger(), name)
+  expect(trigger().props).toMatchObject({ 'aria-expanded': false })
+  click(trigger())
+  expect(trigger().props).toMatchObject({ 'aria-expanded': true, 'aria-controls': 'test-popover' })
+  return { view, trigger, label: name }
+}
+
+it('renders one desktop capsule with five groups, unique icon labels, and matching tooltips', () => {
+  const { renderEditor, renderWorkspace } = openNotebook(768)
+  const editor = renderEditor()
+  const bar = byClass(editor, 'editor-capsule')!
+  expect(elements(editor).filter(element => element.type === 'header')).toHaveLength(1)
+  expect(elements(editor).filter(({ props }) => ['tablist', 'tab', 'tabpanel'].includes(String(props.role)))).toHaveLength(0)
+  expect(elements(bar).filter(({ props }) => props.className?.toString().startsWith('capsule-group'))
+    .map(({ props }) => props['aria-label'])).toEqual(['笔记本导航', '插入与中转', '画布背景与模式', '导出与笔记本操作', '全局工作区'])
+  expect(byClass(renderWorkspace(), 'workspace-search')).toBeUndefined()
+  expect(byClass(bar, 'capsule-sync')?.props).toMatchObject({ role: 'status', 'aria-label': '连接中…', tabIndex: 0 })
+  expect(elements(bar).find(({ type }) => type === CapsuleTooltip)?.props.label).toBe('连接中…')
+  expect(byType(bar, 'h1')).toBeUndefined()
+  expect(canvas(editor).props.readOnly).toBe(false)
+  const actions = instance()(() => renderComponent(bar, NotebookActions) as ReactElement)
+  const history = instance()(() => renderComponent(bar, SnapshotHistory) as ReactElement)
+  const iconButtons = [bar, actions, history].flatMap(tree => elements(tree).filter(({ type }) => type === CapsuleButton))
+  expect(iconButtons.map(({ props }) => props.label)).toEqual([
+    '收起侧栏', '返回笔记本列表', '切换到阅读模式', '全局搜索 (Ctrl+K)', '打开中转站',
+    '置顶笔记本', '文件夹与标签', '移入回收站', '历史版本与快照',
   ])
-  const doc = byClass(chrome, 'ribbon-doc')!
-  expect(button(doc, '返回列表')).toBeDefined()
-  expect(byClass(doc, 'ribbon-sync')?.props).toMatchObject({ role: 'status', 'aria-label': '连接中…' })
-  const quick = byClass(chrome, 'ribbon-quick')!
-  expect(byClass(quick, 'workspace-search')).toBeDefined()
-  expect(button(quick, '中转站').props['aria-expanded']).toBe(false)
-  const modes = byClass(quick, 'ribbon-mode-switch')!
-  expect(modes.props).toMatchObject({ role: 'group', 'aria-label': '画布模式' })
-  expect(button(modes, '编辑').props['aria-pressed']).toBe(true)
-  expect(button(modes, '阅读').props['aria-pressed']).toBe(false)
-  expect(byClass(ribbon, 'ribbon-bar')?.props['data-tab']).toBe('home')
-  expect(byClass(ribbon, 'canvas-command-bar')).toBeDefined()
+  for (const { props } of iconButtons) {
+    const label = String(props.label)
+    const anchor = CapsuleButton(props as Parameters<typeof CapsuleButton>[0])
+    const icon = button(anchor, label)
+    expect(icon).toBeDefined()
+    expect(Children.toArray(icon.props.children as ReactNode).every(child => typeof child !== 'string')).toBe(true)
+    const tooltip = CapsuleTooltip(anchor.props as Parameters<typeof CapsuleTooltip>[0])
+    expect(byClass(tooltip, 'capsule-tooltip')?.props).toMatchObject({ role: 'tooltip', children: label })
+  }
+  expect(styles).toMatch(/\.editor-capsule\s*\{[^}]*flex-wrap:\s*nowrap/)
 })
 
-it('shows paper swatches and reading controls on 页面 and leaves canvas tools mounted', () => {
-  const { renderEditor } = openNotebook(1100)
-  const editing = renderEditor()
-  click(button(editing, '页面'))
-  const page = renderEditor()
-  const bar = byClass(page, 'ribbon-bar')!
+it('opens the live paper swatch picker and closes after choosing one of its four backgrounds', () => {
+  const { renderEditor } = openNotebook(1024)
+  const { view, trigger, label } = openPopover(renderEditor(), '画布背景：点阵')
+  expect(byClass(trigger(), 'background-swatch')?.props['data-background']).toBe('dots')
+  const menu = view()
+  const focus = vi.fn()
+  const setTrigger = trigger().props.ref as { current: { focus: typeof focus } }
+  setTrigger.current = { focus }
   for (const [label, mode] of [['纯白', 'plain'], ['点阵', 'dots'], ['网格', 'grid'], ['横线', 'lines']] as const) {
-    const swatch = button(bar, label)
+    const swatch = button(menu, label)
     expect(swatch.props['aria-pressed']).toBe(mode === notebook.canvasBackground)
     expect(byClass(swatch, 'paper-preview')?.props['data-background']).toBe(mode)
   }
-  expect(byClass(bar, 'canvas-command-bar')).toBeUndefined()
-  expect(canvas(page).type).toBe(canvas(editing).type)
-  expect(canvas(page).props).toMatchObject({ readOnly: false, commandTarget: null, transferTarget: null })
-  click(button(bar, '阅读模式'))
-  expect(button(renderEditor(), '阅读模式').props['aria-pressed']).toBe(true)
-  expect(canvas(renderEditor()).props.readOnly).toBe(true)
-})
-
-it('moves keyboard focus and selection together across ribbon tabs', () => {
-  const { renderEditor } = openNotebook(768)
-  const editing = renderEditor()
-  const nextTab = button(editing, '文件')
-  const focus = vi.fn()
-  const preventDefault = vi.fn()
-  const getElementById = vi.fn(() => ({ focus }))
-  const onKeyDown = button(editing, '开始').props.onKeyDown as (event: unknown) => void
-  onKeyDown({ key: 'ArrowLeft', preventDefault, currentTarget: { ownerDocument: { getElementById } } })
-  expect(preventDefault).toHaveBeenCalledOnce()
-  expect(getElementById).toHaveBeenCalledWith(nextTab.props.id)
+  click(button(menu, '网格'))
+  expect(trigger().props).toMatchObject({ 'aria-label': label, 'aria-expanded': false })
   expect(focus).toHaveBeenCalledOnce()
-  expect(button(renderEditor(), '文件').props).toMatchObject({ 'aria-selected': true, tabIndex: 0 })
 })
 
-it('exposes direct export actions on 文件', async () => {
+it('hides every insert and transfer host in reading mode and keeps export available', async () => {
   const { renderEditor } = openNotebook(1024)
-  const exportCanvas = vi.fn(async (_format: string) => true)
   const editing = renderEditor()
-  const registerExport = canvas(editing).props.onExportReady as (action: typeof exportCanvas) => void
-  registerExport(exportCanvas)
-  click(button(editing, '文件'))
-  expect(byClass(renderEditor(), 'canvas-export-menu')).toBeUndefined()
-  for (const format of ['PNG', 'SVG', 'PDF']) {
-    const action = button(byClass(renderEditor(), 'ribbon-bar'), `导出 ${format}`)
-    expect(action.props.disabled).toBe(false)
-    click(action, { closest: () => null })
-    await Promise.resolve()
-  }
-  expect(exportCanvas.mock.calls).toEqual([['png'], ['svg'], ['pdf']])
-})
-
-it('collapses the ribbon and expands it via the toggle or the active tab', () => {
-  const { renderEditor } = openNotebook(800)
-  const editing = renderEditor()
+  expect(elements(editing).filter(({ props }) => String(props.className).includes('capsule-command-host'))).toHaveLength(3)
   const commandHost = byClass(editing, 'canvas-command-bar')!
   const setCommandTarget = commandHost.props.ref as (target: unknown) => void
   const commandTarget = {}
   setCommandTarget(commandTarget)
   expect(canvas(renderEditor()).props.commandTarget).toBe(commandTarget)
-  click(button(editing, '收起功能区'))
-  const collapsed = renderEditor()
-  expect(byClass(collapsed, 'ribbon-bar')).toBeUndefined()
-  expect(button(collapsed, '展开功能区').props['aria-expanded']).toBe(false)
-  expect(canvas(collapsed).props).toMatchObject({ readOnly: false, commandTarget: null, transferTarget: null })
-  click(button(collapsed, '展开功能区'))
-  expect(byClass(renderEditor(), 'ribbon-bar')?.props['data-tab']).toBe('home')
-  click(button(renderEditor(), '收起功能区'))
-  click(button(renderEditor(), '开始'))
-  expect(byClass(renderEditor(), 'ribbon-bar')?.props['data-tab']).toBe('home')
-  expect(button(renderEditor(), '收起功能区').props['aria-expanded']).toBe(true)
+
+  const mode = elements(editing).find(({ type, props }) => type === CapsuleButton && props.label === '切换到阅读模式')!
+  click(button(CapsuleButton(mode.props as Parameters<typeof CapsuleButton>[0]), '切换到阅读模式'))
+  const reading = renderEditor()
+  expect(canvas(reading).props).toMatchObject({ readOnly: true, commandTarget: null, pdfTarget: null, transferTarget: null })
+  expect(byType(reading, 'h1')?.props.children).toBe(notebook.title)
+  expect(byClass(reading, 'capsule-command-host')).toBeUndefined()
+  expect(elements(reading).find(({ type, props }) => type === CapsuleButton && props.label === '切换到编辑模式')?.props['aria-pressed']).toBe(true)
+  expect(elements(reading).find(({ type, props }) => type === CapsulePopover && props.label === '画布背景：点阵')).toBeDefined()
+
+  const exportCanvas = vi.fn(async (_format: string) => true)
+  const registerExport = canvas(reading).props.onExportReady as (action: typeof exportCanvas) => void
+  registerExport(exportCanvas)
+  for (const format of ['PNG', 'SVG', 'PDF']) {
+    const { view, trigger } = openPopover(renderEditor(), '导出画布 (PNG / SVG / PDF)')
+    const option = button(view(), `导出 ${format}`)
+    expect(option.props.disabled).toBe(false)
+    click(option)
+    expect(trigger().props['aria-expanded']).toBe(false)
+    await Promise.resolve()
+  }
+  expect(exportCanvas.mock.calls).toEqual([['png'], ['svg'], ['pdf']])
 })
 
-it('switches from 插入 to 页面 when entering reading mode and lets readers re-enter editing', () => {
-  const { renderEditor } = openNotebook(1180)
-  click(button(renderEditor(), '插入'))
-  expect(byClass(renderEditor(), 'canvas-command-bar')).toBeDefined()
-  click(button(renderEditor(), '阅读'))
-  expect(button(renderEditor(), '页面').props['aria-selected']).toBe(true)
-  click(button(renderEditor(), '插入'))
-  expect(byClass(renderEditor(), 'canvas-command-bar')).toBeUndefined()
+it('dismisses a capsule popover with Escape and restores trigger focus', () => {
+  const { renderEditor } = openNotebook(1024)
+  const { view, trigger } = openPopover(renderEditor(), '导出画布 (PNG / SVG / PDF)')
   const focus = vi.fn()
-  click(button(renderEditor(), '切换到编辑模式'), { ownerDocument: { getElementById: () => ({ focus }) } })
-  expect(byClass(renderEditor(), 'canvas-command-bar')).toBeDefined()
-  expect(canvas(renderEditor()).props.readOnly).toBe(false)
+  const triggerRef = trigger().props.ref as { current: { focus: typeof focus } }
+  triggerRef.current = { focus }
+  const keydown = (view() as Element).props.onKeyDown as (event: unknown) => void
+  const event = { key: 'Escape', stopPropagation: vi.fn(), preventDefault: vi.fn() }
+  keydown(event)
   expect(focus).toHaveBeenCalledOnce()
+  expect(event.stopPropagation).toHaveBeenCalledOnce()
+  expect(trigger().props['aria-expanded']).toBe(false)
 })
 
 it('offers mobile export in both modes and hands the overflow dialog off to history and search', async () => {

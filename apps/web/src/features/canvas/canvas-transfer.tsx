@@ -20,6 +20,7 @@ import { dropDragType, dropFiltersKey, dropsKey, focusedDropKey } from '../drops
 import type { DropsState, FocusedDropState } from '../drops/drop-state'
 import { assetsKey } from '../gallery/asset-queries'
 import { findOrUploadAsset } from './asset-store'
+import { CanvasCommandButton, PdfUploadIcon } from './canvas-command-button'
 import { fileCardSize, settleFileUpload } from './edgeless-file-shape'
 import { PdfImportDialog } from './shapes/pdf/pdf-dialog'
 import type { PdfImportRequest } from './shapes/pdf/pdf-dialog'
@@ -76,8 +77,9 @@ function insertDrop(editor: Editor, drop: DropWithAsset, point = editor.getViewp
   })
 }
 
-export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckChange, onDropSent, commandTarget }: CanvasTransferProps & {
-  commandTarget: HTMLElement | null
+export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckChange, onDropSent, pdfTarget, mobile }: CanvasTransferProps & {
+  pdfTarget: HTMLElement | null
+  mobile: boolean
 }) {
   const editor = useEditor()
   const toasts = useToasts()
@@ -264,7 +266,7 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckC
 
   const closePdf = () => setPdfQueue(queue => queue.slice(1))
   return <>
-    {commandTarget && createPortal(<>
+    {pdfTarget && createPortal(<>
       <input ref={pdfPicker} type="file" accept=".pdf,application/pdf" hidden onChange={event => {
         const file = event.currentTarget.files?.[0]
         event.currentTarget.value = ''
@@ -277,19 +279,18 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckC
         setPdfQueue(queue => [...queue, { id: crypto.randomUUID(), file,
           point: { x: center.x, y: center.y - 150 }, returnFocus: pdfTrigger.current }])
       }} />
-      <button type="button" ref={pdfTrigger} className="button canvas-import-pdf" disabled={readonly} onClick={() => pdfPicker.current?.click()}>
-        <FileUp size={15} aria-hidden="true" />导入 PDF
-      </button>
-    </>, commandTarget)}
+      <CanvasCommandButton mobile={mobile} label="导入 PDF" mobileLabel="导入 PDF" ref={pdfTrigger} disabled={readonly}
+        icon={<PdfUploadIcon />} mobileIcon={<FileUp size={15} aria-hidden="true" />} onClick={() => pdfPicker.current?.click()} />
+    </>, pdfTarget)}
     {pdfQueue[0] && <PdfImportDialog key={pdfQueue[0].id} request={pdfQueue[0]} editor={editor} close={closePdf} completed={() => {
       closePdf()
       void client.invalidateQueries({ queryKey: assetsKey })
       addToast({ title: 'PDF 页面已导入画布。', severity: 'success' })
     }} />}
     {transferTarget && createPortal(
-    <button className="button" disabled={readonly || !hasSelection || sending} onClick={() => void sendSelection()}>
-      <Send size={15} aria-hidden="true" />{sending ? '正在发送…' : '发送到中转站'}
-    </button>, transferTarget,
+      <CanvasCommandButton mobile={mobile} label="发送选中项到中转站" mobileLabel={sending ? '正在发送…' : '发送到中转站'}
+        icon={<Send size={mobile ? 15 : 17} aria-hidden="true" />} disabled={readonly || !hasSelection || sending}
+        aria-busy={sending || undefined} onClick={() => void sendSelection()} />, transferTarget,
     )}
   </>
 }

@@ -316,4 +316,41 @@ describe('Gallery album interactions', () => {
       harness.cleanup()
     }
   })
+
+  it('cycles across 5 discrete grid zoom levels including 4 and 5 columns per row on mobile', () => {
+    queryState.items = [makeAsset('a1', 'one.png'), makeAsset('a2', 'two.png')]
+    const harness = createHarness()
+    try {
+      let tree = harness.render()
+      const readCols = (current: ReactNode) => {
+        const grid = findAll(current, el => el.props.className === 'gallery-grid')[0]!
+        const style = grid.props.style as Record<string, string>
+        return {
+          mobile: Number(style['--gallery-cols-mobile']),
+          tablet: Number(style['--gallery-cols-tablet']),
+          desktop: Number(style['--gallery-cols-desktop']),
+        }
+      }
+      // Default level 2: mobile 3, tablet 4, desktop 5.
+      expect(readCols(tree)).toEqual({ mobile: 3, tablet: 4, desktop: 5 })
+
+      // Zoom out once -> 4 per row on mobile, 6 on desktop.
+      ;(findAll(tree, el => el.props['aria-label'] === '缩小图库缩略图')[0]!.props.onClick as () => void)()
+      tree = harness.render()
+      expect(readCols(tree)).toEqual({ mobile: 4, tablet: 5, desktop: 6 })
+
+      // Zoom out once more -> 5 per row on mobile, 8 on desktop.
+      ;(findAll(tree, el => el.props['aria-label'] === '缩小图库缩略图')[0]!.props.onClick as () => void)()
+      tree = harness.render()
+      expect(readCols(tree)).toEqual({ mobile: 5, tablet: 6, desktop: 8 })
+
+      // Zoom in all the way to level 4 -> 1 per row on mobile, 3 on desktop.
+      const slider = findAll(tree, el => el.props['aria-label'] === '图库缩略图大小')[0]!
+      ;(slider.props.onChange as (event: { target: { value: string } }) => void)({ target: { value: '4' } })
+      tree = harness.render()
+      expect(readCols(tree)).toEqual({ mobile: 1, tablet: 2, desktop: 3 })
+    } finally {
+      harness.cleanup()
+    }
+  })
 })

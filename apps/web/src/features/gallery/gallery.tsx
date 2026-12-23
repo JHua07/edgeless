@@ -20,27 +20,36 @@ const filters = [
   { id: 'file', title: '文件', kind: 'file' },
 ] as const
 const pageSize = 50
-const zoomStorageKey = 'edgeless:gallery:zoom'
-const minZoom = 104
-const maxZoom = 320
-const desktopDefaultZoom = 188
-const mobileDefaultZoom = 114
+const zoomStorageKey = 'edgeless:gallery:zoom-level'
+const zoomLevels = [
+  { mobile: 5, tablet: 6, desktop: 8, label: '极密' },
+  { mobile: 4, tablet: 5, desktop: 6, label: '紧凑' },
+  { mobile: 3, tablet: 4, desktop: 5, label: '标准' },
+  { mobile: 2, tablet: 3, desktop: 4, label: '大图' },
+  { mobile: 1, tablet: 2, desktop: 3, label: '特大' },
+] as const
+const minZoomLevel = 0
+const maxZoomLevel = zoomLevels.length - 1
+const defaultZoomLevel = 2
 const longPressMs = 400
 const moveCancelPx = 10
 
-function readGalleryZoom() {
+function readGalleryZoomLevel() {
   try {
-    const value = Number(globalThis.localStorage?.getItem(zoomStorageKey))
-    if (Number.isFinite(value) && value >= minZoom && value <= maxZoom) return Math.round(value)
+    const raw = globalThis.localStorage?.getItem(zoomStorageKey)
+    if (raw !== null) {
+      const value = Number(raw)
+      if (Number.isInteger(value) && value >= minZoomLevel && value <= maxZoomLevel) return value
+    }
   } catch {
     // Storage unavailable.
   }
-  return typeof window !== 'undefined' && window.innerWidth < 768 ? mobileDefaultZoom : desktopDefaultZoom
+  return defaultZoomLevel
 }
 
-function saveGalleryZoom(value: number) {
+function saveGalleryZoomLevel(level: number) {
   try {
-    globalThis.localStorage?.setItem(zoomStorageKey, String(value))
+    globalThis.localStorage?.setItem(zoomStorageKey, String(level))
   } catch {
     // Optional preference.
   }
@@ -57,7 +66,7 @@ export function Gallery() {
   const client = useQueryClient()
   const [filter, setFilter] = useState<(typeof filters)[number]['id']>('all')
   const [offset, setOffset] = useState(0)
-  const [zoom, setZoom] = useState(readGalleryZoom)
+  const [zoomLevel, setZoomLevel] = useState(readGalleryZoomLevel)
   const [selecting, setSelecting] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [previewId, setPreviewId] = useState<string | null>(null)
@@ -102,7 +111,8 @@ export function Gallery() {
   const selectedSetRef = useRef(selectedSet)
   selectedSetRef.current = selectedSet
   const allSelected = items.length > 0 && activeSelectedIds.length === items.length
-  const compactGrid = zoom <= 148
+  const zoomPreset = zoomLevels[zoomLevel] ?? zoomLevels[defaultZoomLevel]
+  const compactGrid = zoomLevel <= 1
   const selectedAssets = items.filter(item => selectedSet.has(item.id))
   const previewIndex = previewId ? items.findIndex(item => item.id === previewId) : -1
   const previewAsset = previewIndex >= 0 ? items[previewIndex]! : null
@@ -143,10 +153,10 @@ export function Gallery() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [busy, confirmDelete, items, pendingDelete, previewId, selectedAssets, selecting])
 
-  function updateZoom(next: number) {
-    const clamped = Math.max(minZoom, Math.min(maxZoom, Math.round(next)))
-    setZoom(clamped)
-    saveGalleryZoom(clamped)
+  function updateZoomLevel(next: number) {
+    const clamped = Math.max(minZoomLevel, Math.min(maxZoomLevel, Math.round(next)))
+    setZoomLevel(clamped)
+    saveGalleryZoomLevel(clamped)
   }
 
   function applyRangeSelection(startIndex: number, endIndex: number, targetState: boolean, base: Set<string>) {
@@ -455,14 +465,15 @@ export function Gallery() {
         </div>
         <div className="gallery-controls">
           <div className="gallery-zoom-control" role="group" aria-label="缩放图库网格">
-            <button type="button" className="icon-button" aria-label="缩小图库缩略图" title="缩小缩略图"
-              disabled={zoom <= minZoom} onClick={() => updateZoom(zoom - 32)}>
+            <button type="button" className="icon-button" aria-label="缩小图库缩略图" title="每行显示更多"
+              disabled={zoomLevel <= minZoomLevel} onClick={() => updateZoomLevel(zoomLevel - 1)}>
               <ZoomOut size={16} aria-hidden="true" />
             </button>
-            <input type="range" min={minZoom} max={maxZoom} step={4} value={zoom}
-              aria-label="图库缩略图大小" onChange={event => updateZoom(Number(event.target.value))} />
-            <button type="button" className="icon-button" aria-label="放大图库缩略图" title="放大缩略图"
-              disabled={zoom >= maxZoom} onClick={() => updateZoom(zoom + 32)}>
+            <input type="range" min={minZoomLevel} max={maxZoomLevel} step={1} value={zoomLevel}
+              aria-label="图库缩略图大小" aria-valuetext={zoomPreset.label}
+              onChange={event => updateZoomLevel(Number(event.target.value))} />
+            <button type="button" className="icon-button" aria-label="放大图库缩略图" title="每行显示更少"
+              disabled={zoomLevel >= maxZoomLevel} onClick={() => updateZoomLevel(zoomLevel + 1)}>
               <ZoomIn size={16} aria-hidden="true" />
             </button>
           </div>
@@ -488,8 +499,13 @@ export function Gallery() {
 
       {data && data.items.length > 0 && (
         <ul className="gallery-grid" data-compact={compactGrid ? 'true' : undefined}
+          data-zoom-level={zoomLevel}
           data-swiping={swipingSelect ? 'true' : undefined}
-          style={{ '--gallery-col': `${zoom}px` } as CSSProperties}
+          style={{
+            '--gallery-cols-mobile': String(zoomPreset.mobile),
+            '--gallery-cols-tablet': String(zoomPreset.tablet),
+            '--gallery-cols-desktop': String(zoomPreset.desktop),
+          } as CSSProperties}
           onPointerMove={handleGridPointerMove}
           onPointerUp={finishPressSession}
           onPointerCancel={finishPressSession}>

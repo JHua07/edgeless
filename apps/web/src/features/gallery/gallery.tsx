@@ -2,14 +2,14 @@ import type { Asset, AssetUploadResponse } from '@edgeless/shared'
 import * as Dialog from '@radix-ui/react-dialog'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Check, CheckSquare, Download, Globe, HardDrive, Images, Layers,
-  Square, Trash2, Upload, X, ZoomIn, ZoomOut,
+  Check, CheckCircle2, Copy, Download, Globe, HardDrive, Images, Layers,
+  Link2, Lock, RefreshCw, Trash2, Upload, ZoomIn, ZoomOut,
 } from 'lucide-react'
-import { useRef, useState } from 'react'
-import type { CSSProperties } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { api, HttpError, publicAssetUrl } from '../../api'
 import { assetMarkdown, fileIcon, formatBytes, maxAssetSize } from '../../lib/files'
-import { MediaPreview } from '../../lib/media-preview'
+import { GlancePreview } from '../../lib/glance-preview'
 import { assetsKey, refreshDropAssets } from './asset-queries'
 
 const filters = [
@@ -21,9 +21,12 @@ const filters = [
 ] as const
 const pageSize = 50
 const zoomStorageKey = 'edgeless:gallery:zoom'
-const minZoom = 135
-const maxZoom = 340
-const defaultZoom = 220
+const minZoom = 104
+const maxZoom = 320
+const desktopDefaultZoom = 188
+const mobileDefaultZoom = 114
+const longPressMs = 400
+const moveCancelPx = 10
 
 function readGalleryZoom() {
   try {
@@ -32,7 +35,7 @@ function readGalleryZoom() {
   } catch {
     // Storage unavailable.
   }
-  return defaultZoom
+  return typeof window !== 'undefined' && window.innerWidth < 768 ? mobileDefaultZoom : desktopDefaultZoom
 }
 
 function saveGalleryZoom(value: number) {
@@ -43,6 +46,13 @@ function saveGalleryZoom(value: number) {
   }
 }
 
+function assetIdAtPoint(clientX: number, clientY: number): string | null {
+  if (typeof document.elementFromPoint !== 'function') return null
+  const hit = document.elementFromPoint(clientX, clientY)
+  if (!hit || !(hit instanceof Element)) return null
+  return hit.closest<HTMLElement>('[data-asset-id]')?.dataset.assetId ?? null
+}
+
 export function Gallery() {
   const client = useQueryClient()
   const [filter, setFilter] = useState<(typeof filters)[number]['id']>('all')
@@ -50,12 +60,29 @@ export function Gallery() {
   const [zoom, setZoom] = useState(readGalleryZoom)
   const [selecting, setSelecting] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
-  const [preview, setPreview] = useState<Asset | null>(null)
+  const [previewId, setPreviewId] = useState<string | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState<Asset[] | null>(null)
   const [pendingDelete, setPendingDelete] = useState<{ assets: { asset: Asset; refCount: number }[] } | null>(null)
   const [feedback, setFeedback] = useState<{ message: string; error: boolean } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
+  const [swipingSelect, setSwipingSelect] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
+  const lastAnchorId = useRef<string | null>(null)
+  const suppressClickId = useRef<string | null>(null)
+  const pressSession = useRef<{
+    pointerId: number
+    pointerType: string
+    startId: string
+    startIndex: number
+    startX: number
+    startY: number
+    timer: ReturnType<typeof setTimeout> | null
+    swipeActive: boolean
+    targetState: boolean
+    baseSelected: Set<string>
+  } | null>(null)
+
   const selected = filters.find(item => item.id === filter)!
   const assets = useQuery({
     queryKey: [...assetsKey, filter, offset],
@@ -67,11 +94,54 @@ export function Gallery() {
   const report = (message: string, error = false) => setFeedback({ message, error })
 
   const items = assets.data?.items ?? []
+  const itemsRef = useRef(items)
+  itemsRef.current = items
   const visibleIds = new Set(items.map(item => item.id))
   const activeSelectedIds = selectedIds.filter(id => visibleIds.has(id))
   const selectedSet = new Set(activeSelectedIds)
+  const selectedSetRef = useRef(selectedSet)
+  selectedSetRef.current = selectedSet
   const allSelected = items.length > 0 && activeSelectedIds.length === items.length
-  const compactGrid = zoom <= 165
+  const compactGrid = zoom <= 148
+  const selectedAssets = items.filter(item => selectedSet.has(item.id))
+  const previewIndex = previewId ? items.findIndex(item => item.id === previewId) : -1
+  const previewAsset = previewIndex >= 0 ? items[previewIndex]! : null
+
+  function clearPressTimer() {
+    if (pressSession.current?.timer) {
+      clearTimeout(pressSession.current.timer)
+      pressSession.current.timer = null
+    }
+  }
+
+  useEffect(() => () => clearPressTimer(), [])
+
+  // Keyboard shortcuts for native desktop photo album ergonomics.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (previewId || confirmDelete || pendingDelete) return
+      const target = event.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
+      if (event.key === 'Escape' && selecting) {
+        event.preventDefault()
+        setSelecting(false)
+        setSelectedIds([])
+        lastAnchorId.current = null
+        return
+      }
+      if ((event.key === 'Delete' || event.key === 'Backspace') && selectedAssets.length > 0 && busy === null) {
+        event.preventDefault()
+        setConfirmDelete(selectedAssets)
+        return
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && selecting && items.length > 0) {
+        event.preventDefault()
+        setSelectedIds(items.map(item => item.id))
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [busy, confirmDelete, items, pendingDelete, previewId, selectedAssets, selecting])
 
   function updateZoom(next: number) {
     const clamped = Math.max(minZoom, Math.min(maxZoom, Math.round(next)))
@@ -79,14 +149,131 @@ export function Gallery() {
     saveGalleryZoom(clamped)
   }
 
-  function toggleSelect(id: string) {
+  function applyRangeSelection(startIndex: number, endIndex: number, targetState: boolean, base: Set<string>) {
+    const list = itemsRef.current
+    const from = Math.max(0, Math.min(startIndex, endIndex))
+    const to = Math.min(list.length - 1, Math.max(startIndex, endIndex))
+    const next = new Set(base)
+    for (let index = from; index <= to; index++) {
+      const id = list[index]?.id
+      if (!id) continue
+      if (targetState) next.add(id)
+      else next.delete(id)
+    }
+    setSelectedIds(Array.from(next))
+  }
+
+  function toggleSelect(id: string, shiftKey = false) {
+    const index = items.findIndex(item => item.id === id)
+    if (index < 0) return
     setSelecting(true)
-    setSelectedIds(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id])
+    if (shiftKey && lastAnchorId.current) {
+      const anchorIndex = items.findIndex(item => item.id === lastAnchorId.current)
+      if (anchorIndex >= 0) {
+        applyRangeSelection(anchorIndex, index, true, selectedSet)
+        lastAnchorId.current = id
+        return
+      }
+    }
+    const nextSelected = selectedSet.has(id)
+      ? activeSelectedIds.filter(item => item !== id)
+      : [...activeSelectedIds, id]
+    setSelectedIds(nextSelected)
+    lastAnchorId.current = id
   }
 
   function exitSelection() {
     setSelecting(false)
     setSelectedIds([])
+    lastAnchorId.current = null
+  }
+
+  function handleTilePointerDown(event: ReactPointerEvent<HTMLElement>, assetId: string, index: number) {
+    if (event.button !== 0 && event.pointerType === 'mouse') return
+    if ((event.target as HTMLElement).closest('.gallery-quick-copy')) return
+    clearPressTimer()
+    const baseSelected = new Set(selectedSetRef.current)
+    const targetState = !baseSelected.has(assetId)
+    const session = {
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+      startId: assetId,
+      startIndex: index,
+      startX: event.clientX,
+      startY: event.clientY,
+      timer: null as ReturnType<typeof setTimeout> | null,
+      swipeActive: false,
+      targetState,
+      baseSelected,
+    }
+    pressSession.current = session
+
+    if (event.pointerType !== 'mouse') {
+      session.timer = setTimeout(() => {
+        if (pressSession.current !== session) return
+        session.timer = null
+        session.swipeActive = true
+        suppressClickId.current = assetId
+        setSelecting(true)
+        setSwipingSelect(true)
+        applyRangeSelection(index, index, session.targetState, session.baseSelected)
+        lastAnchorId.current = assetId
+        try { navigator.vibrate?.(12) } catch { /* Optional haptics. */ }
+      }, selecting ? 220 : longPressMs)
+    }
+  }
+
+  function handleGridPointerMove(event: ReactPointerEvent<HTMLUListElement>) {
+    const session = pressSession.current
+    if (!session || session.pointerId !== event.pointerId) return
+    const dist = Math.hypot(event.clientX - session.startX, event.clientY - session.startY)
+
+    if (!session.swipeActive) {
+      if (session.pointerType !== 'mouse') {
+        if (dist > moveCancelPx) {
+          clearPressTimer()
+          pressSession.current = null
+        }
+        return
+      }
+      // Desktop mouse drag across tiles when already in selection mode starts smooth range sweep.
+      if (selecting && dist > 8) {
+        session.swipeActive = true
+        suppressClickId.current = session.startId
+        setSwipingSelect(true)
+        applyRangeSelection(session.startIndex, session.startIndex, session.targetState, session.baseSelected)
+      } else {
+        return
+      }
+    }
+
+    const hitId = assetIdAtPoint(event.clientX, event.clientY)
+    if (!hitId) return
+    const hitIndex = itemsRef.current.findIndex(item => item.id === hitId)
+    if (hitIndex >= 0) {
+      applyRangeSelection(session.startIndex, hitIndex, session.targetState, session.baseSelected)
+      lastAnchorId.current = hitId
+    }
+  }
+
+  function finishPressSession() {
+    clearPressTimer()
+    if (pressSession.current?.swipeActive) {
+      setSwipingSelect(false)
+    }
+    pressSession.current = null
+  }
+
+  function handleTileClick(event: ReactMouseEvent<HTMLButtonElement>, asset: Asset) {
+    if (suppressClickId.current === asset.id) {
+      suppressClickId.current = null
+      return
+    }
+    if (selecting || event.shiftKey) {
+      toggleSelect(asset.id, event.shiftKey)
+      return
+    }
+    setPreviewId(asset.id)
   }
 
   async function upload(files: File[]) {
@@ -151,6 +338,7 @@ export function Gallery() {
 
   async function removeAssets(targets: Asset[], force = false) {
     if (!targets.length) return
+    setConfirmDelete(null)
     setBusy(targets.length === 1 ? targets[0]!.id : 'batch-delete')
     let deleted = 0
     let failed = 0
@@ -174,6 +362,15 @@ export function Gallery() {
         }
       }
       if (deletedIds.size > 0) {
+        if (previewId && deletedIds.has(previewId)) {
+          const remaining = items.filter(item => !deletedIds.has(item.id))
+          if (remaining.length === 0) {
+            setPreviewId(null)
+          } else {
+            const nextIndex = Math.min(Math.max(previewIndex, 0), remaining.length - 1)
+            setPreviewId(remaining[nextIndex]!.id)
+          }
+        }
         setSelectedIds(current => current.filter(id => !deletedIds.has(id)))
         if (items.length <= deletedIds.size && offset > 0) {
           setOffset(Math.max(0, offset - pageSize))
@@ -184,12 +381,14 @@ export function Gallery() {
         setPendingDelete({ assets: inUse })
       } else {
         setPendingDelete(null)
-        if (targets.length > 1 && failed === 0) exitSelection()
+        if (selecting && failed === 0 && activeSelectedIds.every(id => deletedIds.has(id))) {
+          exitSelection()
+        }
       }
       if (deleted > 0 || failed > 0) {
         const parts: string[] = []
-        if (deleted > 0) parts.push(targets.length === 1 ? '文件已删除' : `已删除 ${deleted} 个文件`)
-        if (inUse.length > 0) parts.push(`${inUse.length} 个文件仍被引用待确认`)
+        if (deleted > 0) parts.push(deleted === 1 ? '已删除 1 个文件' : `已删除 ${deleted} 个文件`)
+        if (inUse.length > 0) parts.push(`${inUse.length} 个仍被笔记引用待确认`)
         if (failed > 0) parts.push(`${failed} 个删除失败`)
         report(parts.join('，'), failed > 0)
       }
@@ -198,16 +397,18 @@ export function Gallery() {
     }
   }
 
-  async function copy(value: string) {
-    try { await navigator.clipboard.writeText(value); report('已复制') }
+  async function copy(value: string, label = '已复制') {
+    try { await navigator.clipboard.writeText(value); report(label) }
     catch { report('复制失败，请检查浏览器的剪贴板权限。', true) }
   }
 
   const data = assets.data
-  const selectedAssets = items.filter(item => selectedSet.has(item.id))
+  const confirmBytes = confirmDelete?.reduce((sum, asset) => sum + asset.size, 0) ?? 0
+  const previewUrl = previewAsset && data ? publicAssetUrl(previewAsset, data.publicImageOrigin) : null
+  const previewRawUrl = previewAsset && data && previewUrl ? publicAssetUrl(previewAsset, data.publicImageOrigin, 'raw') : null
 
   return (
-    <section className="gallery" aria-label="图床图库">
+    <section className="gallery" data-selecting={selecting ? 'true' : undefined} aria-label="图床图库">
       {data && <dl className="gallery-stats">
         <div className="gallery-stat-card">
           <span className="gallery-stat-icon" aria-hidden="true"><Layers size={16} /></span>
@@ -244,56 +445,34 @@ export function Gallery() {
         <button className="button primary" disabled={busy !== null} onClick={() => picker.current?.click()}>
           <Upload size={16} />{busy === 'upload' ? '正在上传并发布…' : '上传文件'}
         </button>
-        <p className="muted">可拖放文件至此（≤ 20 MiB），上传默认生成公开外链。</p>
+        <p className="muted">拖入或上传（≤ 20 MiB）；轻点查看大图，手机长按或电脑悬停勾选即可像相册一样批量删除。</p>
       </div>
 
       <div className="gallery-toolbar">
         <div className="chip-list" aria-label="筛选图库">
           {filters.map(({ id, title }) => <button className="badge" aria-pressed={filter === id} key={id}
-            onClick={() => { setFilter(id); setOffset(0); setSelectedIds([]) }}>{title}</button>)}
+            onClick={() => { setFilter(id); setOffset(0); exitSelection() }}>{title}</button>)}
         </div>
         <div className="gallery-controls">
           <div className="gallery-zoom-control" role="group" aria-label="缩放图库网格">
             <button type="button" className="icon-button" aria-label="缩小图库缩略图" title="缩小缩略图"
-              disabled={zoom <= minZoom} onClick={() => updateZoom(zoom - 35)}>
+              disabled={zoom <= minZoom} onClick={() => updateZoom(zoom - 32)}>
               <ZoomOut size={16} aria-hidden="true" />
             </button>
-            <input type="range" min={minZoom} max={maxZoom} step={5} value={zoom}
+            <input type="range" min={minZoom} max={maxZoom} step={4} value={zoom}
               aria-label="图库缩略图大小" onChange={event => updateZoom(Number(event.target.value))} />
             <button type="button" className="icon-button" aria-label="放大图库缩略图" title="放大缩略图"
-              disabled={zoom >= maxZoom} onClick={() => updateZoom(zoom + 35)}>
+              disabled={zoom >= maxZoom} onClick={() => updateZoom(zoom + 32)}>
               <ZoomIn size={16} aria-hidden="true" />
             </button>
           </div>
           <button type="button" className="button gallery-select-toggle" aria-pressed={selecting}
             disabled={items.length === 0 && !selecting}
             onClick={() => selecting ? exitSelection() : setSelecting(true)}>
-            <CheckSquare size={15} aria-hidden="true" />{selecting ? '完成管理' : '批量管理'}
+            <CheckCircle2 size={15} aria-hidden="true" />{selecting ? '完成' : '选择'}
           </button>
         </div>
       </div>
-
-      {selecting && (
-        <div className="gallery-batch-bar" role="region" aria-label="批量操作">
-          <span className="gallery-batch-count">已选 <strong>{activeSelectedIds.length}</strong> / {items.length} 项</span>
-          <div className="gallery-batch-actions">
-            <button type="button" className="button" disabled={busy !== null || items.length === 0}
-              onClick={() => setSelectedIds(allSelected ? [] : items.map(item => item.id))}>
-              {allSelected ? <Square size={14} aria-hidden="true" /> : <CheckSquare size={14} aria-hidden="true" />}
-              {allSelected ? '取消全选' : '全选本页'}
-            </button>
-            <button type="button" className="button danger"
-              disabled={busy !== null || selectedAssets.length === 0}
-              onClick={() => void removeAssets(selectedAssets)}>
-              <Trash2 size={14} aria-hidden="true" />
-              {busy === 'batch-delete' ? '正在删除…' : `批量删除${selectedAssets.length ? ` (${selectedAssets.length})` : ''}`}
-            </button>
-            <button type="button" className="icon-button" aria-label="退出批量管理" onClick={exitSelection}>
-              <X size={16} aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      )}
 
       {feedback && <p className={feedback.error ? 'error' : 'copy-message'} role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
       {assets.isPending && <p className="muted" role="status">正在加载图库…</p>}
@@ -304,73 +483,213 @@ export function Gallery() {
       {data?.items.length === 0 && <div className="empty-state">
         <span className="empty-icon"><Images size={24} /></span>
         <h2>当前筛选下暂无文件</h2>
-        <p>拖入或点击上传图片与文档，支持缩放浏览与一键外链。</p>
+        <p>拖入或点击上传图片与文档，支持相册式缩放浏览、长按滑选和一键外链。</p>
       </div>}
+
       {data && data.items.length > 0 && (
         <ul className="gallery-grid" data-compact={compactGrid ? 'true' : undefined}
-          style={{ '--gallery-col': `${zoom}px` } as CSSProperties}>
-          {data.items.map(asset => {
+          data-swiping={swipingSelect ? 'true' : undefined}
+          style={{ '--gallery-col': `${zoom}px` } as CSSProperties}
+          onPointerMove={handleGridPointerMove}
+          onPointerUp={finishPressSession}
+          onPointerCancel={finishPressSession}>
+          {data.items.map((asset, index) => {
             const image = asset.mime.startsWith('image/')
             const Icon = fileIcon(asset.mime)
             const url = publicAssetUrl(asset, data.publicImageOrigin)
-            const raw = url ? publicAssetUrl(asset, data.publicImageOrigin, 'raw') : null
-            const aspectRatio = asset.width && asset.height ? Math.min(1.65, Math.max(.82, asset.width / asset.height)) : undefined
             const checked = selectedSet.has(asset.id)
-            return <li className="gallery-card" key={asset.id} data-selected={checked ? 'true' : undefined}>
-              <div className="gallery-thumb-wrap">
-                <button type="button" className="gallery-check" aria-label={checked ? `取消选中 ${asset.originalName}` : `选中 ${asset.originalName}`}
-                  aria-pressed={checked} data-visible={selecting || checked ? 'true' : undefined}
-                  onClick={() => toggleSelect(asset.id)}>
-                  {checked && <Check size={13} strokeWidth={2.75} aria-hidden="true" />}
-                </button>
-                {image ? <button className="gallery-thumb" style={{ aspectRatio }}
-                  aria-label={selecting ? `选中 ${asset.originalName}` : `预览 ${asset.originalName}`}
-                  onClick={() => selecting ? toggleSelect(asset.id) : setPreview(asset)}>
-                  <img loading="lazy" src={api.assetContentUrl(asset.id, 'thumb')} alt={asset.originalName} />
-                </button> : <button type="button" className="gallery-thumb"
-                  aria-label={selecting ? `选中 ${asset.originalName}` : `预览 ${asset.originalName}`}
-                  onClick={() => selecting ? toggleSelect(asset.id) : setPreview(asset)}>
-                  <Icon size={34} aria-hidden="true" />
-                </button>}
-              </div>
-              <div className="gallery-card-info">
-                <div className="gallery-file-title">
-                  <h2 title={asset.originalName}>{asset.originalName}</h2>
-                  <span className="badge gallery-visibility" data-visibility={asset.visibility}>{asset.visibility === 'public' ? '公开' : '私有'}</span>
-                </div>
-                <p className="muted">{asset.width !== null && asset.height !== null && `${asset.width} × ${asset.height} · `}{formatBytes(asset.size)}</p>
-                {!compactGrid && <div className="item-actions">
-                  <button disabled={busy !== null} onClick={() => void changeAsset(asset, false)}>
-                    {asset.visibility === 'public' ? '设为私有' : '设为公开'}
+            return (
+              <li className="gallery-tile" key={asset.id} data-asset-id={asset.id}
+                data-selected={checked ? 'true' : undefined}
+                data-kind={image ? 'image' : 'file'}
+                onPointerDown={event => handleTilePointerDown(event, asset.id, index)}
+                onContextMenu={event => {
+                  if (selecting || pressSession.current) event.preventDefault()
+                }}>
+                <div className="gallery-tile-frame">
+                  <button type="button" className="gallery-check"
+                    aria-label={checked ? `取消选中 ${asset.originalName}` : `选中 ${asset.originalName}`}
+                    aria-pressed={checked}
+                    data-visible={selecting || checked ? 'true' : undefined}
+                    onClick={event => {
+                      event.stopPropagation()
+                      toggleSelect(asset.id, event.shiftKey)
+                    }}>
+                    {checked && <Check size={13} strokeWidth={3} aria-hidden="true" />}
                   </button>
-                  {url && <>
-                    <button onClick={() => void copy(url)}>复制链接</button>
-                    <button onClick={() => void copy(assetMarkdown(asset.originalName, url, image))}>复制 Markdown</button>
-                    {raw && <button onClick={() => void copy(raw)}>复制原文件链接</button>}
-                    <button disabled={busy !== null} onClick={() => void changeAsset(asset, true)}>更新外链</button>
-                  </>}
-                  <a href={api.assetContentUrl(asset.id, 'raw')} download={asset.originalName}><Download size={14} />下载</a>
-                  <button disabled={busy !== null} className="danger" onClick={() => void removeAssets([asset])}>删除</button>
-                </div>}
-              </div>
-            </li>
+
+                  {!selecting && (
+                    <span className="gallery-tile-pill" data-visibility={asset.visibility}
+                      aria-label={asset.visibility === 'public' ? '公开外链' : '仅私有'}>
+                      {asset.visibility === 'public' ? <Globe size={11} aria-hidden="true" /> : <Lock size={11} aria-hidden="true" />}
+                      {!compactGrid && (asset.visibility === 'public' ? '公开' : '私有')}
+                    </span>
+                  )}
+
+                  <button type="button" className="gallery-tile-hit"
+                    aria-label={selecting ? `${checked ? '取消选中' : '选中'} ${asset.originalName}` : `预览 ${asset.originalName}`}
+                    onClick={event => handleTileClick(event, asset)}>
+                    {image ? (
+                      <img loading="lazy" draggable={false} src={api.assetContentUrl(asset.id, 'thumb')} alt={asset.originalName} />
+                    ) : (
+                      <div className="gallery-file-tile">
+                        <span className="gallery-file-tile-icon"><Icon size={compactGrid ? 24 : 30} aria-hidden="true" /></span>
+                        <span className="gallery-file-tile-name" title={asset.originalName}>{asset.originalName}</span>
+                        {!compactGrid && <span className="gallery-file-tile-meta">{formatBytes(asset.size)}</span>}
+                      </div>
+                    )}
+                  </button>
+
+                  {!selecting && image && !compactGrid && (
+                    <div className="gallery-tile-scrim">
+                      <span className="gallery-tile-caption" title={asset.originalName}>{asset.originalName}</span>
+                      {url && (
+                        <button type="button" className="gallery-quick-copy"
+                          aria-label={`复制 ${asset.originalName} 公开外链`} title="复制外链"
+                          onClick={event => {
+                            event.stopPropagation()
+                            void copy(url, '已复制公开外链')
+                          }}>
+                          <Link2 size={13} aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </li>
+            )
           })}
         </ul>
       )}
+
       {(offset > 0 || data?.items.length === pageSize) && <nav className="item-actions" aria-label="图库分页">
-        <button className="button" disabled={offset === 0} onClick={() => { setOffset(value => value - pageSize); setSelectedIds([]) }}>上一页</button>
-        <button className="button" disabled={data?.items.length !== pageSize} onClick={() => { setOffset(value => value + pageSize); setSelectedIds([]) }}>下一页</button>
+        <button className="button" disabled={offset === 0} onClick={() => { setOffset(value => value - pageSize); exitSelection() }}>上一页</button>
+        <button className="button" disabled={data?.items.length !== pageSize} onClick={() => { setOffset(value => value + pageSize); exitSelection() }}>下一页</button>
       </nav>}
-      {preview && <MediaPreview id={preview.id} name={preview.originalName} mime={preview.mime} size={preview.size} onClose={() => setPreview(null)} />}
+
+      {selecting && (
+        <div className="gallery-album-bar" role="region" aria-label="相册批量操作栏">
+          <div className="gallery-album-bar-left">
+            <span className="gallery-album-count">
+              {activeSelectedIds.length > 0 ? <>已选 <strong>{activeSelectedIds.length}</strong> 项</> : '轻点或长按滑选照片'}
+            </span>
+          </div>
+          <div className="gallery-album-bar-actions">
+            <button type="button" className="gallery-album-btn" disabled={busy !== null || items.length === 0}
+              onClick={() => setSelectedIds(allSelected ? [] : items.map(item => item.id))}>
+              {allSelected ? '取消全选' : '全选本页'}
+            </button>
+            <button type="button" className="gallery-album-btn danger"
+              disabled={busy !== null || selectedAssets.length === 0}
+              onClick={() => setConfirmDelete(selectedAssets)}>
+              <Trash2 size={15} aria-hidden="true" />
+              {busy === 'batch-delete' ? '删除中…' : selectedAssets.length > 0 ? `删除 (${selectedAssets.length})` : '删除'}
+            </button>
+            <button type="button" className="gallery-album-btn subtle" onClick={exitSelection}>完成</button>
+          </div>
+        </div>
+      )}
+
+      {previewAsset && (
+        <GlancePreview
+          id={previewAsset.id}
+          name={previewAsset.originalName}
+          mime={previewAsset.mime}
+          size={previewAsset.size}
+          indexLabel={`${previewIndex + 1} / ${items.length}`}
+          onPrev={previewIndex > 0 ? () => setPreviewId(items[previewIndex - 1]!.id) : undefined}
+          onNext={previewIndex < items.length - 1 ? () => setPreviewId(items[previewIndex + 1]!.id) : undefined}
+          onClose={() => setPreviewId(null)}
+          footer={(
+            <>
+              <div className="gallery-lightbox-actions">
+                <button type="button" className="button" disabled={busy !== null}
+                  onClick={() => void changeAsset(previewAsset, false)}>
+                  {previewAsset.visibility === 'public' ? <Lock size={14} aria-hidden="true" /> : <Globe size={14} aria-hidden="true" />}
+                  {previewAsset.visibility === 'public' ? '设为私有' : '设为公开'}
+                </button>
+                {previewUrl && (
+                  <>
+                    <button type="button" className="button" onClick={() => void copy(previewUrl, '已复制公开外链')}>
+                      <Link2 size={14} aria-hidden="true" />复制外链
+                    </button>
+                    <button type="button" className="button"
+                      onClick={() => void copy(assetMarkdown(previewAsset.originalName, previewUrl, previewAsset.mime.startsWith('image/')), '已复制 Markdown')}>
+                      <Copy size={14} aria-hidden="true" />Markdown
+                    </button>
+                    {previewRawUrl && (
+                      <button type="button" className="button" onClick={() => void copy(previewRawUrl, '已复制原文件链接')}>
+                        原文件链接
+                      </button>
+                    )}
+                    <button type="button" className="button" disabled={busy !== null}
+                      onClick={() => void changeAsset(previewAsset, true)}>
+                      <RefreshCw size={14} aria-hidden="true" />更新外链
+                    </button>
+                  </>
+                )}
+              </div>
+              <div className="gallery-lightbox-right">
+                <a className="button" href={api.assetContentUrl(previewAsset.id, 'raw')} download={previewAsset.originalName}>
+                  <Download size={14} aria-hidden="true" />下载
+                </a>
+                <button type="button" className="button danger" disabled={busy !== null}
+                  onClick={() => setConfirmDelete([previewAsset])}>
+                  <Trash2 size={14} aria-hidden="true" />删除
+                </button>
+              </div>
+            </>
+          )}
+        />
+      )}
+
+      <Dialog.Root open={confirmDelete !== null} onOpenChange={open => { if (!open && !busy) setConfirmDelete(null) }}>
+        {confirmDelete && <Dialog.Portal>
+          <Dialog.Overlay className="dialog-overlay gallery-delete-overlay" />
+          <Dialog.Content className="dialog gallery-delete-dialog">
+            <div className="gallery-delete-strip" aria-hidden="true">
+              {confirmDelete.slice(0, 4).map(asset => {
+                const isImg = asset.mime.startsWith('image/')
+                const Icon = fileIcon(asset.mime)
+                return (
+                  <span className="gallery-delete-thumb" key={asset.id}>
+                    {isImg ? <img src={api.assetContentUrl(asset.id, 'thumb')} alt="" /> : <Icon size={20} />}
+                  </span>
+                )
+              })}
+              {confirmDelete.length > 4 && (
+                <span className="gallery-delete-more">+{confirmDelete.length - 4}</span>
+              )}
+            </div>
+            <Dialog.Title>
+              {confirmDelete.length === 1
+                ? `删除「${confirmDelete[0]!.originalName}」？`
+                : `删除选中的 ${confirmDelete.length} 个文件？`}
+            </Dialog.Title>
+            <Dialog.Description>
+              删除后将从图库与外链永久移除（共 {formatBytes(confirmBytes)}）。若文件仍被笔记引用，将会单独提醒确认。
+            </Dialog.Description>
+            <div className="dialog-actions">
+              <Dialog.Close asChild><button className="button" disabled={busy !== null}>取消</button></Dialog.Close>
+              <button className="button danger" disabled={busy !== null}
+                onClick={() => void removeAssets(confirmDelete, false)}>
+                <Trash2 size={15} aria-hidden="true" />
+                {busy ? '正在删除…' : confirmDelete.length === 1 ? '确认删除' : `删除 ${confirmDelete.length} 项`}
+              </button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>}
+      </Dialog.Root>
+
       <Dialog.Root open={pendingDelete !== null} onOpenChange={open => { if (!open && !busy) setPendingDelete(null) }}>
         {pendingDelete && <Dialog.Portal>
-          <Dialog.Overlay className="dialog-overlay" />
-          <Dialog.Content className="dialog">
-            <Dialog.Title>{pendingDelete.assets.length === 1 ? '强制删除文件' : `强制删除 ${pendingDelete.assets.length} 个被引用文件`}</Dialog.Title>
+          <Dialog.Overlay className="dialog-overlay gallery-delete-overlay" />
+          <Dialog.Content className="dialog gallery-delete-dialog">
+            <Dialog.Title>{pendingDelete.assets.length === 1 ? '文件仍在笔记中引用' : `${pendingDelete.assets.length} 个文件仍在引用中`}</Dialog.Title>
             <Dialog.Description>
               {pendingDelete.assets.length === 1
-                ? `「${pendingDelete.assets[0]!.asset.originalName}」仍有 ${pendingDelete.assets[0]!.refCount} 处引用。强制删除后，这些位置将无法访问文件。`
-                : `所选中有 ${pendingDelete.assets.length} 个文件仍被笔记、历史快照或中转站引用。强制删除后，这些位置将无法访问对应文件。`}
+                ? `「${pendingDelete.assets[0]!.asset.originalName}」仍有 ${pendingDelete.assets[0]!.refCount} 处引用。强制删除后，对应笔记或中转站将无法加载此文件。`
+                : `所选中有 ${pendingDelete.assets.length} 个文件仍被笔记、历史快照或中转站引用。强制删除后，这些位置将无法加载对应文件。`}
             </Dialog.Description>
             {feedback?.error && <p className="action-error" role="alert">{feedback.message}</p>}
             <div className="dialog-actions">

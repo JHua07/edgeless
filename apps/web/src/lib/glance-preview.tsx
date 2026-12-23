@@ -1,7 +1,8 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { Check, Copy, Download, FileText, Maximize2, Minimize2, Minus, Plus, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Copy, Download, FileText, Maximize2, Minimize2, Minus, Plus, X } from 'lucide-react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { api } from '../api'
 import {
   classifyDocument, documentBadge, loadDocxPreview, loadPdfJs, loadTextPreview,
@@ -10,11 +11,15 @@ import type { DocumentKind } from './document-preview'
 import { formatBytes } from './files'
 import './glance-preview.css'
 
-export function GlancePreview({ id, name, mime, size, onClose }: {
+export function GlancePreview({ id, name, mime, size, indexLabel, onPrev, onNext, footer, onClose }: {
   id: string
   name: string
   mime: string
   size?: number | null
+  indexLabel?: string
+  onPrev?: () => void
+  onNext?: () => void
+  footer?: ReactNode
   onClose: () => void
 }) {
   const kind = classifyDocument(name, mime)
@@ -26,6 +31,30 @@ export function GlancePreview({ id, name, mime, size, onClose }: {
   const rawUrl = api.assetContentUrl(id, 'raw')
   const previewUrl = api.assetContentUrl(id, kind === 'image' ? 'preview' : 'raw')
 
+  useEffect(() => {
+    setImageZoom(1)
+    setPdfZoom(1)
+    setPdfPageCount(null)
+  }, [id])
+
+  useEffect(() => {
+    if (!onPrev && !onNext) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
+      if (event.key === 'ArrowLeft' && onPrev) {
+        event.preventDefault()
+        onPrev()
+      } else if (event.key === 'ArrowRight' && onNext) {
+        event.preventDefault()
+        onNext()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onPrev, onNext])
+
   return (
     <Dialog.Root open onOpenChange={open => { if (!open) onClose() }}>
       <Dialog.Portal>
@@ -33,10 +62,11 @@ export function GlancePreview({ id, name, mime, size, onClose }: {
         <Dialog.Content className="glance-shell" data-expanded={expanded ? 'true' : undefined}
           onPointerDown={event => event.stopPropagation()}>
           <Dialog.Description className="sr-only">小窗文档与媒体预览</Dialog.Description>
-          <div className="glance-window">
+          <div className="glance-window" data-has-footer={footer ? 'true' : undefined}>
             <header className="glance-header">
               <span className="glance-badge" data-tone={badge.tone}>{badge.label}</span>
               <Dialog.Title className="glance-title" title={name}>{name}</Dialog.Title>
+              {indexLabel && <span className="glance-meta glance-index">{indexLabel}</span>}
               {typeof size === 'number' && size > 0 && <span className="glance-meta">{formatBytes(size)}</span>}
               {kind === 'image' && (
                 <div className="glance-pdf-controls" role="group" aria-label="图片缩放控制">
@@ -79,9 +109,21 @@ export function GlancePreview({ id, name, mime, size, onClose }: {
               </div>
             </header>
             <div className="glance-body" data-kind={kind}>
+              {onPrev && (
+                <button type="button" className="glance-nav-btn" data-dir="prev" aria-label="上一张" title="上一张 (←)" onClick={onPrev}>
+                  <ChevronLeft size={20} aria-hidden="true" />
+                </button>
+              )}
               <GlanceBody id={id} name={name} kind={kind} previewUrl={previewUrl} rawUrl={rawUrl}
-                pdfZoom={pdfZoom} imageZoom={imageZoom} onImageZoomChange={setImageZoom} onPdfLoaded={setPdfPageCount} />
+                pdfZoom={pdfZoom} imageZoom={imageZoom} onImageZoomChange={setImageZoom}
+                onSwipePrev={onPrev} onSwipeNext={onNext} onPdfLoaded={setPdfPageCount} />
+              {onNext && (
+                <button type="button" className="glance-nav-btn" data-dir="next" aria-label="下一张" title="下一张 (→)" onClick={onNext}>
+                  <ChevronRight size={20} aria-hidden="true" />
+                </button>
+              )}
             </div>
+            {footer && <footer className="glance-footer">{footer}</footer>}
           </div>
           {/* Zen Browser Glance style floating circular action rail on the top-right edge */}
           <aside className="glance-rail" aria-label="小窗操作">
@@ -107,7 +149,7 @@ export function GlancePreview({ id, name, mime, size, onClose }: {
   )
 }
 
-function GlanceBody({ id, name, kind, previewUrl, rawUrl, pdfZoom, imageZoom, onImageZoomChange, onPdfLoaded }: {
+function GlanceBody({ id, name, kind, previewUrl, rawUrl, pdfZoom, imageZoom, onImageZoomChange, onSwipePrev, onSwipeNext, onPdfLoaded }: {
   id: string
   name: string
   kind: DocumentKind
@@ -116,9 +158,11 @@ function GlanceBody({ id, name, kind, previewUrl, rawUrl, pdfZoom, imageZoom, on
   pdfZoom: number
   imageZoom: number
   onImageZoomChange: (next: number) => void
+  onSwipePrev?: () => void
+  onSwipeNext?: () => void
   onPdfLoaded: (count: number) => void
 }) {
-  if (kind === 'image') return <GlanceImageViewer src={previewUrl} name={name} zoom={imageZoom} onZoomChange={onImageZoomChange} />
+  if (kind === 'image') return <GlanceImageViewer src={previewUrl} name={name} zoom={imageZoom} onZoomChange={onImageZoomChange} onSwipePrev={onSwipePrev} onSwipeNext={onSwipeNext} />
   if (kind === 'video') return <div className="glance-media-stage"><video src={previewUrl} controls aria-label={name} /></div>
   if (kind === 'audio') return <div className="glance-media-stage"><audio src={previewUrl} controls aria-label={name} /></div>
   if (kind === 'pdf') return <GlancePdfViewer assetId={id} zoom={pdfZoom} onLoaded={onPdfLoaded} />
@@ -140,16 +184,23 @@ function GlanceBody({ id, name, kind, previewUrl, rawUrl, pdfZoom, imageZoom, on
   )
 }
 
-function GlanceImageViewer({ src, name, zoom, onZoomChange }: {
+function GlanceImageViewer({ src, name, zoom, onZoomChange, onSwipePrev, onSwipeNext }: {
   src: string
   name: string
   zoom: number
   onZoomChange: (next: number) => void
+  onSwipePrev?: () => void
+  onSwipeNext?: () => void
 }) {
   const [pan, setPan] = useState({ x: 0, y: 0 })
   const [dragging, setDragging] = useState(false)
   const dragState = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number } | null>(null)
   const pinchState = useRef<{ dist: number; startZoom: number } | null>(null)
+  const swipeState = useRef<{ startX: number; startY: number } | null>(null)
+
+  useEffect(() => {
+    setPan({ x: 0, y: 0 })
+  }, [src])
 
   useEffect(() => {
     if (zoom <= 1) setPan({ x: 0, y: 0 })
@@ -168,8 +219,12 @@ function GlanceImageViewer({ src, name, zoom, onZoomChange }: {
       }}
       onTouchStart={event => {
         if (event.touches.length === 2) {
+          swipeState.current = null
           const [a, b] = [event.touches[0]!, event.touches[1]!]
           pinchState.current = { dist: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), startZoom: zoom }
+        } else if (event.touches.length === 1 && zoom <= 1) {
+          const touch = event.touches[0]!
+          swipeState.current = { startX: touch.clientX, startY: touch.clientY }
         }
       }}
       onTouchMove={event => {
@@ -183,6 +238,16 @@ function GlanceImageViewer({ src, name, zoom, onZoomChange }: {
       }}
       onTouchEnd={event => {
         if (event.touches.length < 2) pinchState.current = null
+        if (event.touches.length === 0 && swipeState.current && zoom <= 1 && event.changedTouches.length === 1) {
+          const touch = event.changedTouches[0]!
+          const dx = touch.clientX - swipeState.current.startX
+          const dy = touch.clientY - swipeState.current.startY
+          if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+            if (dx < 0) onSwipeNext?.()
+            else onSwipePrev?.()
+          }
+          swipeState.current = null
+        }
       }}
       onPointerDown={event => {
         if (zoom <= 1 || event.button !== 0) return

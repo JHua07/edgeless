@@ -4,5 +4,7 @@
     <color name="colorPrimaryDark">#F7F7F4</color>
     <color name="colorAccent">#0075DE</color>
     <color name="edgeless_bg">#F7F7F4</color>
+    <!-- Before API 26 the navigation buttons are always white. -->
+    <color name="edgeless_navigation">@android:color/black</color>
     <color name="ic_launcher_background">#FAF9F5</color>
 </resources>

@@ -47,7 +47,8 @@ android {
     }
     buildTypes {
         debug {
-            manifestPlaceholders.edgelessCleartext = appOrigin.startsWith('http:').toString()
+            manifestPlaceholders.edgelessCleartext = (System.getenv('EDGELESS_ANDROID_DEBUG') == '1' &&
+                    (appOrigin.isEmpty() || appOrigin.startsWith('http:'))).toString()
         }
         release {
             minifyEnabled false

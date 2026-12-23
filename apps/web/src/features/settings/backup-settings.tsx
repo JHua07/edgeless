@@ -1,11 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { DatabaseBackup, Download } from 'lucide-react'
 import { api, HttpError } from '../../api'
+import { isAndroidNativeBridgeAvailable, requestAndroid } from '../../lib/android-native'
 import { formatBytes, formatTime } from '../../lib/files'
 
 const backupKey = ['backup-status'] as const
 
-async function downloadBackup() {
+export async function downloadBackup() {
+  // DownloadManager needs an HTTP URL. Keep the archive out of WebView memory.
+  if (isAndroidNativeBridgeAvailable()) {
+    await requestAndroid('downloadBackup')
+    return
+  }
   const response = await fetch(api.backupDownloadUrl(), { credentials: 'same-origin', cache: 'no-store' })
   if (!response.ok) {
     void response.body?.cancel().catch(() => {})

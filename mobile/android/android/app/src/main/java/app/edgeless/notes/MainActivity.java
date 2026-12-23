@@ -1,8 +1,10 @@
 package app.edgeless.notes;
 
+import android.Manifest;
 import android.app.DownloadManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -10,12 +12,15 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.URLUtil;
 import android.webkit.WebView;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -23,6 +28,7 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.webkit.JavaScriptReplyProxy;
 import androidx.webkit.WebMessageCompat;
+import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
@@ -32,6 +38,7 @@ import com.getcapacitor.WebViewListener;
 
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.json.JSONTokener;
 
 import java.net.HttpURLConnection;
 import java.net.URI;
@@ -45,6 +52,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 public class MainActivity extends BridgeActivity {
@@ -71,6 +79,13 @@ public class MainActivity extends BridgeActivity {
     private String pendingBackId;
     private String activeOrigin = "";
     private boolean setupMode;
+    private Consumer<Boolean> pendingStorageRequest;
+    private final ActivityResultLauncher<String> requestStorage = registerForActivityResult(
+            new ActivityResultContracts.RequestPermission(), granted -> {
+                Consumer<Boolean> callback = pendingStorageRequest;
+                pendingStorageRequest = null;
+                if (callback != null && !destroyed) callback.accept(granted);
+            });
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -135,7 +150,7 @@ public class MainActivity extends BridgeActivity {
                     .setErrorPath("offline.html")
                     .setBackgroundColor("#F7F7F4")
                     .setAllowMixedContent(false)
-                    .setCaptureInput(true)
+                    .setCaptureInput(false)
                     .setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
                     .setPluginsConfiguration(plugins)
                     .create();
@@ -151,6 +166,9 @@ public class MainActivity extends BridgeActivity {
         // Register before Capacitor starts the first navigation so the initial document gets the object.
         WebView webView = findViewById(com.getcapacitor.android.R.id.webview);
         if (webView != null) {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+                WebSettingsCompat.setAlgorithmicDarkeningAllowed(webView.getSettings(), false);
+            }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
                 Set<String> allowedOrigins = new HashSet<>();
                 allowedOrigins.add(LOCAL_SETUP_ORIGIN);
@@ -165,7 +183,13 @@ public class MainActivity extends BridgeActivity {
                     }
                 });
             }
-            webView.setDownloadListener(this::enqueueHttpDownload);
+            webView.setDownloadListener((url, agent, disposition, mime, length) -> {
+                if (!URLUtil.isNetworkUrl(url)) return;
+                withDownloadAccess(granted -> {
+                    if (granted) downloadLink(webView, url, agent, disposition, mime);
+                    else showToast("请允许存储权限后重试。");
+                });
+            });
         }
         super.load();
     }
@@ -176,7 +200,8 @@ public class MainActivity extends BridgeActivity {
         if (isConfigureIntent(intent) && BuildConfig.APP_ORIGIN.isEmpty()) {
             super.onNewIntent(intent);
             setIntent(intent);
-            restartIntoApp(true);
+            // BridgeActivity.load() also dispatches the initial shortcut intent.
+            if (!setupMode) restartIntoApp(true);
             return;
         }
         if (intent.getBooleanExtra(EXTRA_HANDLED, false)) return;
@@ -286,6 +311,26 @@ public class MainActivity extends BridgeActivity {
             return;
         }
 
+        if ("downloadBackup".equals(action) || "beginExport".equals(action)) {
+            withDownloadAccess(granted -> {
+                if (!granted) {
+                    reply(replyProxy, reqId, null, "请允许存储权限后重试。");
+                } else if ("downloadBackup".equals(action)) {
+                    // One authenticated GET. Avoid a blob URL, a second archive request and the canvas size limit.
+                    String name = "edgeless-backup-" + System.currentTimeMillis() + ".tar.gz";
+                    boolean queued = enqueueHttpDownload(activeOrigin + "/api/backup/download",
+                            view.getSettings().getUserAgentString(), name, "application/gzip");
+                    reply(replyProxy, reqId, new JSONObject(), queued ? null : "无法启动下载。");
+                } else {
+                    dispatchRequest(action, request, replyProxy, reqId);
+                }
+            });
+            return;
+        }
+        dispatchRequest(action, request, replyProxy, reqId);
+    }
+
+    private void dispatchRequest(String action, JSONObject request, JavaScriptReplyProxy replyProxy, String reqId) {
         ioExecutor.execute(() -> {
             if (destroyed) return;
             try {
@@ -335,6 +380,10 @@ public class MainActivity extends BridgeActivity {
                 mainHandler.postDelayed(() -> restartIntoApp(false), 120);
                 return new JSONObject().put("serverUrl", normalized).put("imgDomain", normalizedImg);
             }
+            case "retryServer":
+                if (activeOrigin.isEmpty()) throw new IllegalArgumentException("尚未配置服务器。");
+                mainHandler.postDelayed(() -> restartIntoApp(false), 80);
+                return new JSONObject();
             case "openServerSetup":
                 if (!BuildConfig.APP_ORIGIN.isEmpty()) {
                     throw new IllegalArgumentException("此安装包已锁定服务器地址。");
@@ -545,29 +594,88 @@ public class MainActivity extends BridgeActivity {
 
     private void configureSystemBars() {
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        applyBarAppearance();
+
+        WebView webView = webView();
+        if (webView == null || !(webView.getParent() instanceof View container)) return;
+        // WebView padding does not resize its HTML viewport. Inset the host once,
+        // consuming the result so viewport-fit=cover cannot apply a second safe area.
+        container.setBackgroundResource(R.color.edgeless_bg);
+        ViewCompat.setOnApplyWindowInsetsListener(container, (view, insets) -> {
+            Insets padding = insets.getInsets(WindowInsetsCompat.Type.systemBars()
+                    | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
+            view.setPadding(padding.left, padding.top, padding.right, padding.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
+        ViewCompat.requestApplyInsets(container);
+    }
+
+    private void applyBarAppearance() {
         WindowInsetsControllerCompat controller =
                 WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
         controller.setAppearanceLightStatusBars(true);
         controller.setAppearanceLightNavigationBars(true);
-
-        WebView webView = webView();
-        if (webView == null) return;
-        ViewCompat.setOnApplyWindowInsetsListener(webView, (view, insets) -> {
-            Insets padding = insets.getInsets(WindowInsetsCompat.Type.systemBars()
-                    | WindowInsetsCompat.Type.ime() | WindowInsetsCompat.Type.displayCutout());
-            view.setPadding(padding.left, padding.top, padding.right, padding.bottom);
-            return WindowInsetsCompat.CONSUMED;
-        });
-        ViewCompat.requestApplyInsets(webView);
     }
 
-    private void enqueueHttpDownload(String url, String userAgent, String disposition, String mimeType, long length) {
-        if (url == null) return;
+    @Override
+    public void onResume() {
+        super.onResume();
+        applyBarAppearance();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) applyBarAppearance();
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        if (webView() != null) ioExecutor.execute(() -> CookieManager.getInstance().flush());
+    }
+
+    private void withDownloadAccess(Consumer<Boolean> callback) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
+                checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
+            callback.accept(true);
+        } else if (pendingStorageRequest != null) {
+            callback.accept(false);
+        } else {
+            pendingStorageRequest = callback;
+            requestStorage.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE);
+        }
+    }
+
+    private void downloadLink(WebView view, String url, String agent, String disposition, String mime) {
+        String fallback = URLUtil.guessFileName(url, disposition, mime);
+        if (activeOrigin.isEmpty() || !url.startsWith(activeOrigin + "/api/assets/")) {
+            enqueueHttpDownload(url, agent, fallback, mime);
+            return;
+        }
+        // The asset endpoint sends only "attachment". WebView drops the anchor's
+        // download attribute, so URLUtil would name every attachment "content.*".
+        String lookup = "Array.from(document.links).find(a => a.download && a.href === "
+                + JSONObject.quote(url) + ")?.download";
+        view.evaluateJavascript(lookup, result -> {
+            if (destroyed) return;
+            String name = fallback;
+            try {
+                Object value = new JSONTokener(result == null ? "null" : result).nextValue();
+                if (value instanceof String suggested) name = ExportSessions.safeName(suggested);
+            } catch (JSONException | IllegalArgumentException ignored) {
+                // Use the URL-derived name when the link is missing or invalid.
+            }
+            enqueueHttpDownload(url, agent, name, mime);
+        });
+    }
+
+    private boolean enqueueHttpDownload(String url, String userAgent, String name, String mimeType) {
         Uri uri = Uri.parse(url);
-        if (!"https".equals(uri.getScheme()) && !"http".equals(uri.getScheme())) return;
+        if (!"https".equals(uri.getScheme()) && !"http".equals(uri.getScheme())) return false;
         try {
             DownloadManager.Request request = new DownloadManager.Request(uri);
-            String fileName = ExportSessions.safeName(URLUtil.guessFileName(url, disposition, mimeType));
+            String fileName = ExportSessions.safeName(name);
             if (!activeOrigin.isEmpty() && activeOrigin.equals(uri.getScheme() + "://" + uri.getEncodedAuthority())) {
                 String cookies = CookieManager.getInstance().getCookie(url);
                 if (cookies != null && !cookies.isEmpty()) request.addRequestHeader("Cookie", cookies);
@@ -581,8 +689,10 @@ public class MainActivity extends BridgeActivity {
             if (manager == null) throw new IllegalStateException("Download manager unavailable.");
             manager.enqueue(request);
             showToast("正在下载到 下载/Edgeless/" + fileName);
+            return true;
         } catch (RuntimeException e) {
             showToast("无法启动下载，请重试。");
+            return false;
         }
     }
 

@@ -23,7 +23,7 @@ module.exports = {
   backgroundColor: '#F7F7F4',
   android: {
     allowMixedContent: false,
-    captureInput: true,
+    captureInput: false,
     webContentsDebuggingEnabled: debug,
   },
   plugins: {

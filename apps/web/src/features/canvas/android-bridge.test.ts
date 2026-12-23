@@ -3,6 +3,7 @@ import { nativeChunkSize, requestAndroid, subscribeAndroid, subscribeAndroidBack
 import { handleAndroidBack } from '../../shell'
 import { discardShare, ingestNativeAndroidShares, loadPendingShares } from '../pwa/share-target'
 import { downloadCanvasFile } from './canvas-export'
+import { downloadBackup } from '../settings/backup-settings'
 
 type Message = { action: string; reqId: string; [key: string]: unknown }
 
@@ -60,6 +61,15 @@ it('rejects requests when the bridge is absent, throws, or does not reply', asyn
   const result = expect(requestAndroid('listPendingShares')).rejects.toThrow('超时')
   await vi.advanceTimersByTimeAsync(15_000)
   await result
+})
+
+it('queues Android backups directly without fetching a blob into WebView', async () => {
+  const { actions } = native({ downloadBackup: () => ({}) })
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  await downloadBackup()
+  expect(actions()).toEqual(['downloadBackup'])
+  expect(fetch).not.toHaveBeenCalled()
 })
 
 it('exports files in bounded chunks and waits for native finish', async () => {

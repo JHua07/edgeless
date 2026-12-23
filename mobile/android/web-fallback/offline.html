@@ -17,8 +17,10 @@
       * { box-sizing: border-box; }
       body {
         margin: 0;
+        min-height: 100vh;
         min-height: 100dvh;
         display: grid;
+        grid-template-columns: minmax(0, 1fr);
         place-items: center;
         padding: 24px;
         background: var(--bg);
@@ -27,6 +29,7 @@
         -webkit-font-smoothing: antialiased;
       }
       .card {
+        overflow-wrap: anywhere;
         width: min(100%, 360px);
         background: var(--surface);
         border: 1px solid var(--line);
@@ -76,7 +79,7 @@
       <h1>暂时无法连接到服务器</h1>
       <p id="server-hint">请检查手机网络连接或服务器状态后重试。</p>
       <div class="actions">
-        <button class="primary" type="button" onclick="window.history.length > 1 ? window.history.back() : location.reload()">重试连接</button>
+        <button id="retry-btn" class="primary" type="button">重试连接</button>
         <button id="switch-btn" class="secondary" type="button">更换服务器地址</button>
       </div>
     </main>
@@ -107,6 +110,9 @@
           };
         }
         const switchBtn = document.getElementById('switch-btn');
+        document.getElementById('retry-btn').addEventListener('click', function () {
+          void callNative('retryServer').catch(function () { location.reload(); });
+        });
         const hint = document.getElementById('server-hint');
         callNative('getServerConfig').then(function (cfg) {
           if (cfg.serverUrl) hint.textContent = '无法连接到 ' + cfg.serverUrl + '，请检查网络或服务器状态后重试。';

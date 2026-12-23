@@ -206,7 +206,11 @@ curl -fsS http://127.0.0.1:3100/healthz
 
 ### Android 端（Capacitor APK）
 
-基于 Capacitor 8 的独立 Android 原生外壳，支持暖纸沉浸式状态栏、系统返回手势、系统「分享 → Edgeless」导入中转站及原文件直接下载至 `下载/Edgeless/`。本地构建与 GitHub Actions 云端打包步骤见 [mobile/android/README.md](mobile/android/README.md)。
+基于 Capacitor 8 的独立 Android 原生外壳，支持暖纸沉浸式状态栏、系统返回手势、系统「分享 → Edgeless」导入中转站及原文件直接下载至 `下载/Edgeless/`：
+
+1. **直接下载通用签名包（推荐）**：前往 [GitHub Releases](https://github.com/JHua07/edgeless/releases) 下载最新通用版 APK（如 `edgeless-v1.0.3-android.apk`），安装后**首次打开输入你的自托管 Edgeless HTTPS 地址**即可自动检测连通性并保存；
+2. **随时切换服务器**：长按桌面 Edgeless 图标选择「**切换服务器**」，或在离线提示页点击「**更换服务器地址**」即可重新配置；
+3. **自行编译**：本地构建与 GitHub Actions 云端打包步骤见 [mobile/android/README.md](mobile/android/README.md)。
 
 ## 备份与恢复
 

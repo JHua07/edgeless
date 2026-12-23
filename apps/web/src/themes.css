@@ -1,0 +1,311 @@
+/* Theme Presets inspired by getdesign.md catalog (Apple, Claude, Figma, Linear, Notion, Stripe) */
+
+:root {
+  --surface-elevated: linear-gradient(180deg, #FFFFFF 0%, #FCFBF8 100%);
+  --surface-tint: linear-gradient(180deg, #FCFBF8 0%, #F4F2EA 100%);
+  --sidebar-bg: linear-gradient(180deg, #F3F1EA 0%, #ECE9DF 100%);
+  --main-glow: radial-gradient(ellipse 85% 38% at 50% 0%, rgba(255, 249, 232, 0.85), transparent 72%);
+  --gate-glow: radial-gradient(ellipse at 50% 22%, #FFF9ED, transparent 65%);
+  --gate-dot: rgba(128, 125, 114, 0.22);
+  --primary-bg: linear-gradient(180deg, #2D7EF5 0%, #1664D8 100%);
+  --primary-bg-hover: linear-gradient(180deg, #2374ED 0%, #1256BC 100%);
+  --primary-border: #155EC9;
+  --primary-ink: #FFFFFF;
+  --primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 2px 6px rgba(27, 108, 229, 0.24);
+  --brand-bg: #FAF9F5;
+  --notebook-cover-bg: #FAF9F4;
+  --tooltip-bg: #26251E;
+  --tooltip-ink: #FFFFFF;
+  --floating-glass: rgba(255, 255, 253, 0.94);
+  --file-tile-bg: linear-gradient(180deg, #FFFFFF 0%, #F7F5EE 100%);
+  --font-display: var(--font-ui);
+}
+
+/* Apple — Clean white space, porcelain grey canvas, classic Apple Blue, soft generous curves */
+:root[data-theme="apple"] {
+  --bg: #F5F5F7;
+  --bg-subtle: #EAEAEF;
+  --surface: #FFFFFF;
+  --surface-glass: rgba(255, 255, 255, 0.84);
+  --surface-elevated: #FFFFFF;
+  --surface-tint: linear-gradient(180deg, #FAFAFC 0%, #F2F2F6 100%);
+  --sidebar-bg: linear-gradient(180deg, #F0F0F4 0%, #EAEAEF 100%);
+  --main-glow: radial-gradient(ellipse 80% 34% at 50% 0%, rgba(255, 255, 255, 0.9), transparent 70%);
+  --gate-glow: radial-gradient(ellipse at 50% 18%, rgba(0, 102, 204, 0.06), transparent 65%);
+  --gate-dot: rgba(29, 29, 31, 0.12);
+  --ink: #1D1D1F;
+  --ink-secondary: #515154;
+  --muted: #6E6E73;
+  --line: #E2E2E7;
+  --line-soft: #EFEFF4;
+  --line-strong: #C7C7CC;
+  --accent: #0066CC;
+  --accent-hover: #0051A8;
+  --accent-soft: #E8F3FF;
+  --accent-ring: rgba(0, 102, 204, 0.24);
+  --warm: #BF5AF2;
+  --warm-soft: #F7ECFE;
+  --primary-bg: linear-gradient(180deg, #0A74DF 0%, #0066CC 100%);
+  --primary-bg-hover: linear-gradient(180deg, #0066CC 0%, #004E9E 100%);
+  --primary-border: #005BB8;
+  --primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 2px 8px rgba(0, 102, 204, 0.22);
+  --brand-bg: #FFFFFF;
+  --notebook-cover-bg: #F8F8FA;
+  --tooltip-bg: #1D1D1F;
+  --floating-glass: rgba(255, 255, 255, 0.88);
+  --file-tile-bg: linear-gradient(180deg, #FFFFFF 0%, #F5F5F7 100%);
+  --radius-control: 11px;
+  --radius-nav: 12px;
+  --radius-card: 18px;
+  --radius-dialog: 22px;
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
+}
+
+/* Claude — Editorial ivory paper, warm terracotta accent, sage-teal secondary, serif headings */
+:root[data-theme="claude"] {
+  --bg: #FAF9F5;
+  --bg-subtle: #F1EFE7;
+  --surface: #FFFFFF;
+  --surface-glass: rgba(250, 249, 245, 0.90);
+  --surface-elevated: linear-gradient(180deg, #FFFFFF 0%, #FDFCF9 100%);
+  --surface-tint: linear-gradient(180deg, #FAF8F2 0%, #F2EFE6 100%);
+  --sidebar-bg: linear-gradient(180deg, #F4F1E8 0%, #ECE8DC 100%);
+  --main-glow: radial-gradient(ellipse 80% 36% at 50% 0%, rgba(255, 244, 232, 0.72), transparent 72%);
+  --gate-glow: radial-gradient(ellipse at 50% 20%, rgba(204, 120, 92, 0.11), transparent 64%);
+  --gate-dot: rgba(130, 118, 102, 0.2);
+  --ink: #141413;
+  --ink-secondary: #53514B;
+  --muted: #6F6C64;
+  --line: #E6E2D6;
+  --line-soft: #F0EDE3;
+  --line-strong: #CEC9B8;
+  --accent: #CC785C;
+  --accent-hover: #B56247;
+  --accent-soft: #FBEFE9;
+  --accent-ring: rgba(204, 120, 92, 0.24);
+  --warm: #3E9A8A;
+  --warm-soft: #E8F6F3;
+  --primary-bg: linear-gradient(180deg, #D58266 0%, #C26D51 100%);
+  --primary-bg-hover: linear-gradient(180deg, #C87458 0%, #AD5C42 100%);
+  --primary-border: #B66348;
+  --primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 2px 8px rgba(204, 120, 92, 0.26);
+  --brand-bg: #FAF9F5;
+  --notebook-cover-bg: #F8F6EF;
+  --tooltip-bg: #1E1D1A;
+  --floating-glass: rgba(255, 254, 250, 0.94);
+  --file-tile-bg: linear-gradient(180deg, #FFFFFF 0%, #F8F6EE 100%);
+  --radius-control: 10px;
+  --radius-nav: 11px;
+  --radius-card: 16px;
+  --radius-dialog: 20px;
+  --font-display: "Iowan Old Style", "Palatino Linotype", "Noto Serif SC", "Songti SC", Georgia, serif;
+}
+
+/* Figma — High-contrast monochrome editorial frame with vibrant studio pink accent */
+:root[data-theme="figma"] {
+  --bg: #F7F7F5;
+  --bg-subtle: #ECECE8;
+  --surface: #FFFFFF;
+  --surface-glass: rgba(255, 255, 255, 0.92);
+  --surface-elevated: #FFFFFF;
+  --surface-tint: linear-gradient(180deg, #FFFFFF 0%, #F3F3EF 100%);
+  --sidebar-bg: #F1F1ED;
+  --main-glow: radial-gradient(ellipse 75% 32% at 50% 0%, rgba(255, 61, 139, 0.055), transparent 68%);
+  --gate-glow: radial-gradient(ellipse at 50% 20%, rgba(255, 61, 139, 0.09), transparent 62%);
+  --gate-dot: rgba(0, 0, 0, 0.14);
+  --ink: #000000;
+  --ink-secondary: #484846;
+  --muted: #686865;
+  --line: #DFDFDA;
+  --line-soft: #ECECE8;
+  --line-strong: #B8B8B2;
+  --accent: #FF3D8B;
+  --accent-hover: #E12573;
+  --accent-soft: #FFEBF4;
+  --accent-ring: rgba(255, 61, 139, 0.24);
+  --warm: #7B61FF;
+  --warm-soft: #F1EEFF;
+  --primary-bg: #111111;
+  --primary-bg-hover: #262626;
+  --primary-border: #000000;
+  --primary-ink: #FFFFFF;
+  --primary-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+  --brand-bg: #FFFFFF;
+  --notebook-cover-bg: #F4F4F0;
+  --tooltip-bg: #000000;
+  --floating-glass: rgba(255, 255, 255, 0.96);
+  --file-tile-bg: linear-gradient(180deg, #FFFFFF 0%, #F4F4F0 100%);
+  --radius-control: 6px;
+  --radius-nav: 8px;
+  --radius-card: 11px;
+  --radius-dialog: 14px;
+}
+
+/* Linear — True dark obsidian canvas, ultra-minimal hairline surfaces, electric indigo accent */
+:root[data-theme="linear"] {
+  --bg: #0B0C0E;
+  --bg-subtle: #16181F;
+  --surface: #12141A;
+  --surface-glass: rgba(18, 20, 26, 0.88);
+  --surface-elevated: linear-gradient(180deg, #171A22 0%, #12141A 100%);
+  --surface-tint: linear-gradient(180deg, #161921 0%, #111319 100%);
+  --sidebar-bg: linear-gradient(180deg, #0F1015 0%, #0B0C0F 100%);
+  --main-glow: radial-gradient(ellipse 80% 38% at 50% 0%, rgba(94, 106, 210, 0.16), transparent 70%);
+  --gate-glow: radial-gradient(ellipse at 50% 18%, rgba(94, 106, 210, 0.22), transparent 62%);
+  --gate-dot: rgba(247, 248, 248, 0.08);
+  --ink: #F7F8F8;
+  --ink-secondary: #B4B8C4;
+  --muted: #8A8F9D;
+  --line: rgba(255, 255, 255, 0.09);
+  --line-soft: rgba(255, 255, 255, 0.055);
+  --line-strong: rgba(255, 255, 255, 0.18);
+  --accent: #6E7BF2;
+  --accent-hover: #8591F7;
+  --accent-soft: rgba(94, 106, 210, 0.18);
+  --accent-ring: rgba(110, 123, 242, 0.34);
+  --warm: #E5A04B;
+  --warm-soft: rgba(229, 160, 75, 0.16);
+  --success: #34D399;
+  --success-soft: rgba(52, 211, 153, 0.14);
+  --warning: #F59E0B;
+  --warning-soft: rgba(245, 158, 11, 0.15);
+  --error: #F87171;
+  --error-soft: rgba(248, 113, 113, 0.15);
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.36);
+  --shadow-sm: 0 0 0 1px rgba(255, 255, 255, 0.05), 0 4px 12px rgba(0, 0, 0, 0.42);
+  --shadow-md: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 14px 32px rgba(0, 0, 0, 0.56);
+  --shadow-lg: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 24px 56px rgba(0, 0, 0, 0.72);
+  --primary-bg: linear-gradient(180deg, #6875E8 0%, #5662CC 100%);
+  --primary-bg-hover: linear-gradient(180deg, #7582F0 0%, #616ED8 100%);
+  --primary-border: #6E7BF2;
+  --primary-ink: #FFFFFF;
+  --primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 4px 14px rgba(94, 106, 210, 0.34);
+  --brand-bg: #171A22;
+  --notebook-cover-bg: #171A22;
+  --tooltip-bg: #232631;
+  --tooltip-ink: #F7F8F8;
+  --floating-glass: rgba(20, 22, 29, 0.92);
+  --file-tile-bg: linear-gradient(180deg, #191C24 0%, #13151C 100%);
+  --radius-control: 8px;
+  --radius-nav: 9px;
+  --radius-card: 13px;
+  --radius-dialog: 16px;
+}
+
+/* Notion — Off-white quiet paper canvas, confident blue, soft lavender highlights */
+:root[data-theme="notion"] {
+  --bg: #F6F5F4;
+  --bg-subtle: #ECEBE9;
+  --surface: #FFFFFF;
+  --surface-glass: rgba(255, 255, 255, 0.90);
+  --surface-elevated: #FFFFFF;
+  --surface-tint: linear-gradient(180deg, #FAF9F8 0%, #F1F0EE 100%);
+  --sidebar-bg: #F1F0EE;
+  --main-glow: radial-gradient(ellipse 80% 34% at 50% 0%, rgba(214, 182, 246, 0.18), transparent 70%);
+  --gate-glow: radial-gradient(ellipse at 50% 20%, rgba(214, 182, 246, 0.24), transparent 64%);
+  --gate-dot: rgba(47, 46, 43, 0.14);
+  --ink: #2F2E2B;
+  --ink-secondary: #5F5E59;
+  --muted: #787774;
+  --line: #E3E2DF;
+  --line-soft: #EFEFED;
+  --line-strong: #C9C8C3;
+  --accent: #0075DE;
+  --accent-hover: #005FB5;
+  --accent-soft: #E8F3FD;
+  --accent-ring: rgba(0, 117, 222, 0.22);
+  --warm: #9065B0;
+  --warm-soft: #F3ECFA;
+  --primary-bg: #0075DE;
+  --primary-bg-hover: #0061BA;
+  --primary-border: #0068C7;
+  --primary-shadow: 0 1px 3px rgba(0, 117, 222, 0.24);
+  --brand-bg: #FFFFFF;
+  --notebook-cover-bg: #F8F7F6;
+  --tooltip-bg: #2F2E2B;
+  --floating-glass: rgba(255, 255, 255, 0.94);
+  --file-tile-bg: linear-gradient(180deg, #FFFFFF 0%, #F6F5F4 100%);
+  --radius-control: 7px;
+  --radius-nav: 8px;
+  --radius-card: 12px;
+  --radius-dialog: 16px;
+}
+
+/* Stripe — Crisp alabaster canvas, signature indigo-violet gradients, deep nautical ink */
+:root[data-theme="stripe"] {
+  --bg: #F6F9FC;
+  --bg-subtle: #EAEFF6;
+  --surface: #FFFFFF;
+  --surface-glass: rgba(255, 255, 255, 0.90);
+  --surface-elevated: linear-gradient(180deg, #FFFFFF 0%, #FAFBFD 100%);
+  --surface-tint: linear-gradient(180deg, #FAFBFD 0%, #EEF3F9 100%);
+  --sidebar-bg: linear-gradient(180deg, #EFF4FA 0%, #E7EEF7 100%);
+  --main-glow: radial-gradient(ellipse 82% 38% at 50% 0%, rgba(185, 185, 249, 0.26), transparent 72%);
+  --gate-glow: radial-gradient(ellipse at 50% 18%, rgba(83, 58, 253, 0.12), transparent 64%);
+  --gate-dot: rgba(13, 37, 61, 0.13);
+  --ink: #0D253D;
+  --ink-secondary: #425466;
+  --muted: #697386;
+  --line: #E0E7F0;
+  --line-soft: #EDF2F8;
+  --line-strong: #C2CFE0;
+  --accent: #533AFD;
+  --accent-hover: #4127E6;
+  --accent-soft: #F0EEFF;
+  --accent-ring: rgba(83, 58, 253, 0.24);
+  --warm: #00A3C4;
+  --warm-soft: #E5F8FC;
+  --primary-bg: linear-gradient(180deg, #635BFF 0%, #4E36F5 100%);
+  --primary-bg-hover: linear-gradient(180deg, #5349F5 0%, #3E24E4 100%);
+  --primary-border: #4A32EB;
+  --primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 3px 10px rgba(83, 58, 253, 0.26);
+  --brand-bg: #FFFFFF;
+  --notebook-cover-bg: #F3F7FC;
+  --tooltip-bg: #0D253D;
+  --floating-glass: rgba(255, 255, 255, 0.94);
+  --file-tile-bg: linear-gradient(180deg, #FFFFFF 0%, #F2F6FB 100%);
+  --radius-control: 9px;
+  --radius-nav: 11px;
+  --radius-card: 16px;
+  --radius-dialog: 20px;
+}
+
+/* Dark theme refinements for contrast-sensitive controls */
+:root[data-color-scheme="dark"] .button.danger,
+:root[data-color-scheme="dark"] .gallery-album-btn.danger {
+  color: #FFFFFF;
+}
+:root[data-color-scheme="dark"] .button.danger {
+  background: rgba(248, 113, 113, 0.16);
+  border-color: rgba(248, 113, 113, 0.34);
+  color: #FCA5A5;
+}
+:root[data-color-scheme="dark"] .button.danger:hover:not(:disabled) {
+  background: rgba(248, 113, 113, 0.26);
+}
+:root[data-color-scheme="dark"] .badge.active {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+}
+:root[data-color-scheme="dark"] .notebook-pin-badge {
+  background: rgba(20, 22, 29, 0.92);
+}
+:root[data-color-scheme="dark"] .gallery-tile {
+  background: #171A22;
+}
+:root[data-color-scheme="dark"] .glance-body:not([data-kind=image]):not([data-kind=video]):not([data-kind=audio]) {
+  background: #14161D;
+}
+:root[data-color-scheme="dark"] .glance-paper-sheet {
+  background: #191C24;
+  border-color: var(--line);
+}
+:root[data-color-scheme="dark"] .glance-rail-btn {
+  background: rgba(26, 29, 38, 0.92);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: var(--ink);
+}
+:root[data-color-scheme="dark"] .glance-rail-btn:hover {
+  background: #232734;
+}

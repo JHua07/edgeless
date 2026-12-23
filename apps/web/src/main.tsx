@@ -7,9 +7,11 @@ import { openAuthChannel } from './auth-channel'
 import { registerShareTarget } from './features/pwa/share-target'
 import { syncAndroidSystemInsets } from './lib/android-native'
 import { clearDocumentPreviewCache } from './lib/document-preview'
+import { initTheme } from './lib/theme'
 import { Login } from './login'
 import { Shell } from './shell'
 import './styles.css'
+import './themes.css'
 
 const authClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 const authKey = ['auth', 'me'] as const
@@ -83,6 +85,7 @@ export function App() {
 
 const root = typeof document === 'undefined' ? null : document.getElementById('root')
 if (root) {
+  initTheme()
   registerShareTarget()
   syncAndroidSystemInsets()
   createRoot(root).render(

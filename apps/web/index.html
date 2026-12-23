@@ -12,6 +12,19 @@
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <title>Edgeless</title>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('edgeless:theme');
+          var dark = t === 'linear';
+          if (t && /^(atelier|apple|claude|figma|linear|notion|stripe)$/.test(t)) {
+            document.documentElement.dataset.theme = t;
+            document.documentElement.dataset.colorScheme = dark ? 'dark' : 'light';
+            document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

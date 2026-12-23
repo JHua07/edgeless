@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -74,6 +75,9 @@ public class MainActivity extends BridgeActivity {
     private static final int BACK_TIMEOUT_MS = 180;
     private static final int MAX_REQUEST_CHARS = 1_410_000;
     private static final Pattern HOST_PATTERN = Pattern.compile("^[a-z0-9-]+(?:\\.[a-z0-9-]+)*$");
+    private static final Pattern HEX_COLOR_PATTERN = Pattern.compile("^#[0-9a-fA-F]{6}$");
+    private static final String PREF_THEME_DARK = "theme_dark";
+    private static final String PREF_THEME_BG = "theme_bg";
 
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -90,6 +94,8 @@ public class MainActivity extends BridgeActivity {
     private volatile float insetBottomCss;
     private volatile float insetLeftCss;
     private volatile float insetRightCss;
+    private volatile boolean darkTheme;
+    private volatile String themeBgHex = "";
     private static final AtomicBoolean UPDATE_BUSY = new AtomicBoolean();
     private static final String STATE_PENDING_APK = "pendingInstallApk";
     private static final String STATE_INSTALLER_OPEN = "updateInstallerOpen";
@@ -140,6 +146,9 @@ public class MainActivity extends BridgeActivity {
             }
         });
         setupMode = isConfigureIntent(getIntent()) && BuildConfig.APP_ORIGIN.isEmpty();
+        darkTheme = !setupMode && prefs().getBoolean(PREF_THEME_DARK, false);
+        String savedBg = setupMode ? "" : prefs().getString(PREF_THEME_BG, "");
+        themeBgHex = savedBg != null && HEX_COLOR_PATTERN.matcher(savedBg).matches() ? savedBg : "";
         configureRuntimeServer();
         super.onCreate(savedInstanceState);
         configureSystemBars();
@@ -582,6 +591,19 @@ public class MainActivity extends BridgeActivity {
         switch (action) {
             case "getSystemInsets":
                 return currentInsetsJson();
+            case "setThemeAppearance": {
+                boolean dark = request.optBoolean("dark", false);
+                String bg = request.optString("backgroundColor", "").trim();
+                String safeBg = HEX_COLOR_PATTERN.matcher(bg).matches() ? bg : "";
+                darkTheme = dark;
+                themeBgHex = safeBg;
+                prefs().edit()
+                        .putBoolean(PREF_THEME_DARK, dark)
+                        .putString(PREF_THEME_BG, safeBg)
+                        .apply();
+                mainHandler.post(this::applyBarAppearance);
+                return new JSONObject();
+            }
             case "getAppInfo":
                 return new JSONObject()
                         .put("versionName", BuildConfig.VERSION_NAME)
@@ -829,7 +851,7 @@ public class MainActivity extends BridgeActivity {
         if (webView == null || !(webView.getParent() instanceof View container)) return;
         // True edge-to-edge immersive mode: WebView fills behind transparent status & gesture bars,
         // while exact systemBars + cutout insets are passed as CSS variables and IME pads the host.
-        container.setBackgroundResource(R.color.edgeless_bg);
+        applyContainerBackground(container);
         ViewCompat.setOnApplyWindowInsetsListener(container, (view, insets) -> {
             Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()
                     | WindowInsetsCompat.Type.displayCutout());
@@ -847,11 +869,28 @@ public class MainActivity extends BridgeActivity {
         ViewCompat.requestApplyInsets(container);
     }
 
+    private void applyContainerBackground(View container) {
+        if (!themeBgHex.isEmpty()) {
+            try {
+                container.setBackgroundColor(Color.parseColor(themeBgHex));
+                return;
+            } catch (IllegalArgumentException ignored) {
+                // Fall back to default resource.
+            }
+        }
+        container.setBackgroundResource(R.color.edgeless_bg);
+    }
+
     private void applyBarAppearance() {
         WindowInsetsControllerCompat controller =
                 WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
-        controller.setAppearanceLightStatusBars(true);
-        controller.setAppearanceLightNavigationBars(true);
+        boolean lightIcons = !darkTheme;
+        controller.setAppearanceLightStatusBars(lightIcons);
+        controller.setAppearanceLightNavigationBars(lightIcons);
+        WebView webView = webView();
+        if (webView != null && webView.getParent() instanceof View container) {
+            applyContainerBackground(container);
+        }
     }
 
     @Override

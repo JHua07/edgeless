@@ -177,6 +177,13 @@ export function syncAndroidSystemInsets() {
   })
 }
 
+export function syncAndroidTheme(dark: boolean, backgroundColor: string) {
+  if (!isAndroidNativeBridgeAvailable()) return
+  void requestAndroid<Record<string, never>>('setThemeAppearance', { dark, backgroundColor }).catch(() => {
+    // Older Android shells ignore unknown appearance actions cleanly.
+  })
+}
+
 export function getAndroidAppInfo() {
   return requestAndroid<AndroidAppInfo>('getAppInfo')
 }

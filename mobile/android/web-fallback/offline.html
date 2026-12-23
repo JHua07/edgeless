@@ -22,7 +22,11 @@
         display: grid;
         grid-template-columns: minmax(0, 1fr);
         place-items: center;
-        padding: 24px;
+        padding:
+          calc(24px + var(--edgeless-inset-top, 0px))
+          calc(24px + var(--edgeless-inset-right, 0px))
+          calc(24px + var(--edgeless-inset-bottom, 0px))
+          calc(24px + var(--edgeless-inset-left, 0px));
         background: var(--bg);
         color: var(--ink);
         font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", sans-serif;

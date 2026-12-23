@@ -9,7 +9,44 @@ declare global {
   }
 }
 
-type NativeEvent = { event: 'share-ready' } | { event: 'back-pressed'; reqId: string }
+export type AndroidUpdateProgress = {
+  event: 'update-progress'
+  percent: number
+  downloadedBytes: number
+  totalBytes: number
+}
+
+export type AndroidAppInfo = {
+  versionName: string
+  versionCode: number
+  serverUrl: string
+  pinned: boolean
+  releasesUrl: string
+}
+
+export type AndroidUpdateInfo = {
+  currentVersion: string
+  currentVersionCode: number
+  hasUpdate: boolean
+  latestVersion?: string
+  tagName?: string
+  releaseName?: string
+  releaseNotes?: string
+  publishedAt?: string
+  releaseUrl?: string
+  releasesUrl: string
+  assetName?: string
+  assetSize?: number
+  downloadUrl?: string
+}
+
+type SystemInsets = { top: number; bottom: number; left: number; right: number }
+
+type NativeEvent =
+  | { event: 'share-ready' }
+  | { event: 'back-pressed'; reqId: string }
+  | AndroidUpdateProgress
+
 type Pending = { resolve: (data: unknown) => void; reject: (error: Error) => void }
 type Connection = {
   pending: Map<string, Pending>
@@ -40,20 +77,31 @@ function connect(bridge: NativeBridge) {
       return
     }
     if (!message || typeof message !== 'object') return
-    if (message.event === 'share-ready' || (message.event === 'back-pressed' && typeof message.reqId === 'string')) {
+    if (
+      message.event === 'share-ready'
+      || (message.event === 'back-pressed' && typeof message.reqId === 'string')
+      || (message.event === 'update-progress' && typeof message.percent === 'number')
+    ) {
       connection.listeners.forEach(listener => listener(message))
       return
     }
     const pending = connection.pending.get(message.reqId)
     if (!pending) return
     if (message.ok === true) pending.resolve(message.data)
-    else pending.reject(new Error('Android 未能完成请求。'))
+    else {
+      const detail = typeof message.error === 'string' && /[\u4e00-\u9fff]/.test(message.error) ? message.error : 'Android 未能完成请求。'
+      pending.reject(new Error(detail))
+    }
   }
   connections.set(bridge, connection)
   return connection
 }
 
-export async function requestAndroid<T>(action: string, payload: Record<string, unknown> = {}) {
+export async function requestAndroid<T>(
+  action: string,
+  payload: Record<string, unknown> = {},
+  timeoutMs = 15_000,
+) {
   const bridge = getBridge()
   if (!bridge) throw new Error('Android 桥接不可用。')
   const { pending } = connect(bridge)
@@ -66,7 +114,7 @@ export async function requestAndroid<T>(action: string, payload: Record<string, 
     const timer = setTimeout(() => {
       finish()
       reject(new Error('Android 请求超时。'))
-    }, 15_000)
+    }, timeoutMs)
     pending.set(reqId, {
       resolve: data => { finish(); resolve(data as T) },
       reject: error => { finish(); reject(error) },
@@ -103,4 +151,44 @@ export function subscribeAndroidBack(handle: () => boolean) {
       // Android handles an unanswered event after its own deadline.
     }
   })
+}
+
+export function subscribeAndroidUpdateProgress(listener: (progress: AndroidUpdateProgress) => void) {
+  return subscribeAndroid(event => {
+    if (event.event === 'update-progress') listener(event)
+  })
+}
+
+export function syncAndroidSystemInsets() {
+  if (!isAndroidNativeBridgeAvailable() || typeof document === 'undefined') return
+  void requestAndroid<SystemInsets>('getSystemInsets').then(insets => {
+    if (!insets) return
+    const style = document.documentElement.style
+    if (Number.isFinite(insets.top)) style.setProperty('--edgeless-inset-top', `${insets.top}px`)
+    if (Number.isFinite(insets.bottom)) style.setProperty('--edgeless-inset-bottom', `${insets.bottom}px`)
+    if (Number.isFinite(insets.left)) style.setProperty('--edgeless-inset-left', `${insets.left}px`)
+    if (Number.isFinite(insets.right)) style.setProperty('--edgeless-inset-right', `${insets.right}px`)
+  }).catch(() => {
+    // Older Android shells without getSystemInsets still inset the host natively.
+  })
+}
+
+export function getAndroidAppInfo() {
+  return requestAndroid<AndroidAppInfo>('getAppInfo')
+}
+
+export function checkAndroidAppUpdate() {
+  return requestAndroid<AndroidUpdateInfo>('checkAppUpdate', {}, 20_000)
+}
+
+export function installAndroidAppUpdate(downloadUrl: string) {
+  return requestAndroid<{ started: boolean }>('installAppUpdate', { downloadUrl }, 180_000)
+}
+
+export function openAndroidServerSetup() {
+  return requestAndroid<Record<string, never>>('openServerSetup')
+}
+
+export function openAndroidExternalUrl(url: string) {
+  return requestAndroid<Record<string, never>>('openExternalUrl', { url })
 }

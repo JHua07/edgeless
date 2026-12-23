@@ -26,7 +26,11 @@
         display: grid;
         grid-template-columns: minmax(0, 1fr);
         place-items: center;
-        padding: 20px;
+        padding:
+          calc(20px + var(--edgeless-inset-top, 0px))
+          calc(20px + var(--edgeless-inset-right, 0px))
+          calc(20px + var(--edgeless-inset-bottom, 0px))
+          calc(20px + var(--edgeless-inset-left, 0px));
         background:
           radial-gradient(circle, rgba(128, 125, 114, .22) 1px, transparent 1.5px) center / 22px 22px,
           radial-gradient(ellipse at 50% 22%, #FFF9ED, transparent 65%),

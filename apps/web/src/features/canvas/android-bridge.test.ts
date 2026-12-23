@@ -1,5 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { nativeChunkSize, requestAndroid, subscribeAndroid, subscribeAndroidBack } from '../../lib/android-native'
+import {
+  checkAndroidAppUpdate, getAndroidAppInfo, installAndroidAppUpdate, nativeChunkSize,
+  requestAndroid, subscribeAndroid, subscribeAndroidBack, subscribeAndroidUpdateProgress,
+  syncAndroidSystemInsets,
+} from '../../lib/android-native'
 import { handleAndroidBack } from '../../shell'
 import { discardShare, ingestNativeAndroidShares, loadPendingShares } from '../pwa/share-target'
 import { downloadCanvasFile } from './canvas-export'
@@ -271,4 +275,42 @@ it('checks the top dialog, mobile drawer, editor, then Android default back', as
     { action: 'backHandled', reqId: 'home', handled: false },
   ])
   unsubscribe()
+})
+
+it('syncs Android system insets and handles app info, update checks, and download progress events', async () => {
+  const vars = new Map<string, string>()
+  vi.stubGlobal('document', {
+    documentElement: { style: { setProperty: (key: string, val: string) => vars.set(key, val) } },
+  })
+  const { emit, actions } = native({
+    getSystemInsets: () => ({ top: 32, bottom: 16, left: 0, right: 0 }),
+    getAppInfo: () => ({
+      versionName: '1.0.4', versionCode: 5, serverUrl: 'https://note.example.com',
+      pinned: false, releasesUrl: 'https://github.com/JHua07/edgeless/releases',
+    }),
+    checkAppUpdate: () => ({
+      currentVersion: '1.0.4', currentVersionCode: 5, hasUpdate: true, latestVersion: '1.0.5',
+      downloadUrl: 'https://github.com/JHua07/edgeless/releases/download/android-v1.0.5/edgeless-v1.0.5-android.apk',
+      releasesUrl: 'https://github.com/JHua07/edgeless/releases', assetSize: 3_200_000,
+    }),
+    installAppUpdate: () => ({ started: true }),
+  })
+  syncAndroidSystemInsets()
+  await vi.waitFor(() => expect(vars.get('--edgeless-inset-top')).toBe('32px'))
+  expect(vars.get('--edgeless-inset-bottom')).toBe('16px')
+
+  const progress = vi.fn()
+  const unsub = subscribeAndroidUpdateProgress(progress)
+  emit({ event: 'update-progress', percent: 45, downloadedBytes: 1_440_000, totalBytes: 3_200_000 })
+  expect(progress).toHaveBeenCalledWith({
+    event: 'update-progress', percent: 45, downloadedBytes: 1_440_000, totalBytes: 3_200_000,
+  })
+  unsub()
+
+  const info = await getAndroidAppInfo()
+  expect(info.versionName).toBe('1.0.4')
+  const update = await checkAndroidAppUpdate()
+  expect(update.hasUpdate).toBe(true)
+  await expect(installAndroidAppUpdate(update.downloadUrl!)).resolves.toEqual({ started: true })
+  expect(actions()).toEqual(['getSystemInsets', 'getAppInfo', 'checkAppUpdate', 'installAppUpdate'])
 })

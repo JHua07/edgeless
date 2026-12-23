@@ -11,6 +11,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.View;
 import android.webkit.CookieManager;
@@ -21,6 +22,7 @@ import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -39,6 +41,8 @@ import com.getcapacitor.WebViewListener;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.json.JSONTokener;
+
+import java.io.File;
 
 import java.net.HttpURLConnection;
 import java.net.URI;
@@ -79,12 +83,29 @@ public class MainActivity extends BridgeActivity {
     private String pendingBackId;
     private String activeOrigin = "";
     private boolean setupMode;
+    private volatile float insetTopCss;
+    private volatile float insetBottomCss;
+    private volatile float insetLeftCss;
+    private volatile float insetRightCss;
+    private volatile boolean updateDownloading;
+    private File pendingInstallApk;
     private Consumer<Boolean> pendingStorageRequest;
     private final ActivityResultLauncher<String> requestStorage = registerForActivityResult(
             new ActivityResultContracts.RequestPermission(), granted -> {
                 Consumer<Boolean> callback = pendingStorageRequest;
                 pendingStorageRequest = null;
                 if (callback != null && !destroyed) callback.accept(granted);
+            });
+    private final ActivityResultLauncher<Intent> requestInstallPermission = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), result -> {
+                File apk = pendingInstallApk;
+                pendingInstallApk = null;
+                if (destroyed || apk == null || !apk.exists()) return;
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls()) {
+                    launchApkInstaller(apk);
+                } else {
+                    showToast("未授予「安装未知应用」权限，请授权后重试。");
+                }
             });
 
     @Override
@@ -94,8 +115,9 @@ public class MainActivity extends BridgeActivity {
         ioExecutor.execute(() -> {
             try {
                 shares.prune();
+                AppUpdater.pruneOldUpdates(getCacheDir());
             } catch (Exception e) {
-                Log.w(TAG, "Could not load and prune the share ledger.");
+                Log.w(TAG, "Could not load and prune startup caches.");
             }
         });
         setupMode = isConfigureIntent(getIntent()) && BuildConfig.APP_ORIGIN.isEmpty();
@@ -180,6 +202,11 @@ public class MainActivity extends BridgeActivity {
                     public void onPageStarted(WebView view) {
                         activeReplyProxy = null;
                         pendingBackId = null;
+                    }
+
+                    @Override
+                    public void onPageLoaded(WebView view) {
+                        pushInsetsToWebView(view);
                     }
                 });
             }
@@ -347,6 +374,8 @@ public class MainActivity extends BridgeActivity {
 
     private JSONObject handleSetupRequest(String action, JSONObject request) throws Exception {
         switch (action) {
+            case "getSystemInsets":
+                return currentInsetsJson();
             case "getServerConfig":
                 return new JSONObject()
                         .put("serverUrl", savedServerOrigin())
@@ -472,6 +501,68 @@ public class MainActivity extends BridgeActivity {
 
     private JSONObject handleRequest(String action, JSONObject request) throws Exception {
         switch (action) {
+            case "getSystemInsets":
+                return currentInsetsJson();
+            case "getAppInfo":
+                return new JSONObject()
+                        .put("versionName", BuildConfig.VERSION_NAME)
+                        .put("versionCode", BuildConfig.VERSION_CODE)
+                        .put("serverUrl", savedServerOrigin())
+                        .put("pinned", !BuildConfig.APP_ORIGIN.isEmpty())
+                        .put("releasesUrl", AppUpdater.releasesPageUrl());
+            case "checkAppUpdate":
+                try {
+                    return AppUpdater.checkUpdate(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE);
+                } catch (IllegalArgumentException e) {
+                    throw e;
+                } catch (Exception e) {
+                    String msg = e.getMessage();
+                    throw new IllegalArgumentException(
+                            msg != null && !msg.isEmpty() && msg.codePoints().anyMatch(cp -> cp >= 0x4E00 && cp <= 0x9FFF)
+                                    ? msg
+                                    : "无法连接 GitHub 检查更新，请检查网络后重试。");
+                }
+            case "installAppUpdate": {
+                if (updateDownloading) {
+                    throw new IllegalArgumentException("正在下载更新包，请稍候。");
+                }
+                String downloadUrl = requiredString(request, "downloadUrl");
+                updateDownloading = true;
+                try {
+                    File apk = AppUpdater.downloadApk(
+                            getCacheDir(),
+                            downloadUrl,
+                            BuildConfig.VERSION_NAME,
+                            (percent, downloaded, total) -> mainHandler.post(() -> sendUpdateProgress(percent, downloaded, total)));
+                    mainHandler.post(() -> startApkInstallFlow(apk));
+                    return new JSONObject().put("started", true);
+                } catch (IllegalArgumentException e) {
+                    throw e;
+                } catch (Exception e) {
+                    String msg = e.getMessage();
+                    throw new IllegalArgumentException(
+                            msg != null && !msg.isEmpty() && msg.codePoints().anyMatch(cp -> cp >= 0x4E00 && cp <= 0x9FFF)
+                                    ? msg
+                                    : "下载更新包失败，请检查网络后重试。");
+                } finally {
+                    updateDownloading = false;
+                }
+            }
+            case "openExternalUrl": {
+                String url = requiredString(request, "url");
+                if (!url.startsWith("https://github.com/JHua07/edgeless")) {
+                    throw new IllegalArgumentException("不允许打开外部链接。");
+                }
+                mainHandler.post(() -> {
+                    if (destroyed) return;
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                    } catch (RuntimeException e) {
+                        showToast("无法打开浏览器。");
+                    }
+                });
+                return new JSONObject();
+            }
             case "listPendingShares":
                 return shares.list();
             case "ackShare":
@@ -551,6 +642,76 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void sendUpdateProgress(int percent, long downloadedBytes, long totalBytes) {
+        JavaScriptReplyProxy proxy = activeReplyProxy;
+        if (destroyed || proxy == null) return;
+        try {
+            JSONObject message = new JSONObject()
+                    .put("event", "update-progress")
+                    .put("percent", percent)
+                    .put("downloadedBytes", downloadedBytes)
+                    .put("totalBytes", totalBytes);
+            proxy.postMessage(message.toString());
+        } catch (JSONException | RuntimeException ignored) {
+            // Non-fatal progress event failure.
+        }
+    }
+
+    private void startApkInstallFlow(File apk) {
+        if (destroyed || !apk.exists()) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
+            pendingInstallApk = apk;
+            showToast("请先开启「允许安装未知应用」权限");
+            Intent intent = new Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName()));
+            try {
+                requestInstallPermission.launch(intent);
+            } catch (RuntimeException e) {
+                pendingInstallApk = null;
+                showToast("无法打开安装权限设置，请手动开启后重试。");
+            }
+            return;
+        }
+        launchApkInstaller(apk);
+    }
+
+    private void launchApkInstaller(File apk) {
+        if (destroyed || !apk.exists()) return;
+        try {
+            Uri apkUri = FileProvider.getUriForFile(this, BuildConfig.APPLICATION_ID + ".fileprovider", apk);
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Could not launch system package installer.");
+            showToast("无法启动系统安装器，请重试。");
+        }
+    }
+
+    private JSONObject currentInsetsJson() throws JSONException {
+        return new JSONObject()
+                .put("top", insetTopCss)
+                .put("bottom", insetBottomCss)
+                .put("left", insetLeftCss)
+                .put("right", insetRightCss);
+    }
+
+    private void pushInsetsToWebView(WebView view) {
+        if (destroyed || view == null) return;
+        String js = String.format(Locale.US,
+                "(function(){var r=document.documentElement.style;"
+                        + "r.setProperty('--edgeless-inset-top','%.1fpx');"
+                        + "r.setProperty('--edgeless-inset-bottom','%.1fpx');"
+                        + "r.setProperty('--edgeless-inset-left','%.1fpx');"
+                        + "r.setProperty('--edgeless-inset-right','%.1fpx');})();",
+                insetTopCss, insetBottomCss, insetLeftCss, insetRightCss);
+        mainHandler.post(() -> {
+            if (!destroyed) view.evaluateJavascript(js, null);
+        });
+    }
+
     private void configureBackNavigation() {
         backCallback = new OnBackPressedCallback(true) {
             @Override
@@ -598,13 +759,21 @@ public class MainActivity extends BridgeActivity {
 
         WebView webView = webView();
         if (webView == null || !(webView.getParent() instanceof View container)) return;
-        // WebView padding does not resize its HTML viewport. Inset the host once,
-        // consuming the result so viewport-fit=cover cannot apply a second safe area.
+        // True edge-to-edge immersive mode: WebView fills behind transparent status & gesture bars,
+        // while exact systemBars + cutout insets are passed as CSS variables and IME pads the host.
         container.setBackgroundResource(R.color.edgeless_bg);
         ViewCompat.setOnApplyWindowInsetsListener(container, (view, insets) -> {
-            Insets padding = insets.getInsets(WindowInsetsCompat.Type.systemBars()
-                    | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
-            view.setPadding(padding.left, padding.top, padding.right, padding.bottom);
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()
+                    | WindowInsetsCompat.Type.displayCutout());
+            Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+            float density = Math.max(1f, getResources().getDisplayMetrics().density);
+            boolean imeVisible = ime.bottom > bars.bottom;
+            insetTopCss = bars.top / density;
+            insetBottomCss = imeVisible ? 0f : bars.bottom / density;
+            insetLeftCss = bars.left / density;
+            insetRightCss = bars.right / density;
+            view.setPadding(0, 0, 0, imeVisible ? ime.bottom : 0);
+            pushInsetsToWebView(webView);
             return WindowInsetsCompat.CONSUMED;
         });
         ViewCompat.requestApplyInsets(container);

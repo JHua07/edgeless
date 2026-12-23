@@ -296,8 +296,8 @@
 
 @media (width < 768px) {
   .glance-shell, .glance-shell[data-expanded=true] {
-    width: calc(100vw - 16px);
-    height: calc(100dvh - 20px);
+    width: calc(100vw - 16px - var(--safe-left, 0px) - var(--safe-right, 0px));
+    height: calc(100dvh - 20px - var(--safe-top, 0px) - var(--safe-bottom, 0px));
     gap: 0;
   }
   .glance-rail { display: none; }

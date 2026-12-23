@@ -5,6 +5,7 @@ import { useState } from 'react'
 import type { FormEvent, Ref } from 'react'
 import { api, isUnauthorized } from './api'
 import { describeDevice } from './device'
+import { AndroidAppSettings } from './features/settings/android-app-settings'
 import { BackupSettings } from './features/settings/backup-settings'
 import { PolicySettings } from './features/settings/policy-settings'
 import { UploadExamples } from './features/settings/upload-examples'
@@ -85,6 +86,7 @@ export function Settings({ session, onSignOut, onCreateToken, creatingToken, nam
 
   return (
     <div className="settings">
+      <AndroidAppSettings />
       <section className="settings-section" aria-labelledby="sessions-title">
         <div className="section-heading">
           <div className="section-icon"><Monitor size={19} aria-hidden="true" /></div>

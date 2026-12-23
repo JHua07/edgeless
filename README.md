@@ -169,7 +169,44 @@ curl -fsS http://127.0.0.1:3100/healthz
 
 ## 移动端
 
-本地构建和 GitHub Actions 打包步骤见 [Android APK](mobile/android/README.md) 和 [iOS IPA](mobile/ios/README.md)。
+移动端外壳与 PWA 均直接连接你自托管的 Edgeless HTTPS 服务，**前端升级后只需更新服务端即可热生效，无需重新安装 App**。
+
+### iOS 端（两种使用方式）
+
+#### 方式一（日常推荐，永久免续签）：Safari「添加到主屏幕」+ 快捷指令分享
+
+无需电脑、无需证书续签，适合日常长期主力使用：
+
+1. 在 iPhone / iPad 上使用系统 **Safari** 打开你的 Edgeless HTTPS 域名并登录；
+2. 点击底部「分享」按钮 → 选择「**添加到主屏幕**」，桌面即生成独立图标、无地址栏的全屏 App；
+3. 如需在微信、相册、Safari 等其他 App 中直接分享内容到中转站：
+   - 进入 Edgeless「**设置 → API 令牌**」，新建一个权限为「**仅中转站写入（`drops:write`）**」的令牌；
+   - 按设置页内的「**iOS 快捷指令（分享到中转站）**」示例在系统「快捷指令」App 中创建对应指令，并在指令详情里开启「**在共享表单中显示**」；
+4. 之后在任意 App 中点击「分享 → 发送到 Edgeless」，即可将文本、链接、图片或 ≤ 20 MiB 文件秒传至中转站。
+
+#### 方式二（原生外壳 `.ipa` 侧载）：GitHub Actions 云端编译 / macOS 本地构建
+
+如果你希望以原生 iOS App（Capacitor 8）形式安装，仓库已内置 [.github/workflows/ios-ipa.yml](.github/workflows/ios-ipa.yml)：
+
+1. **云端编译（无需 Mac）**：
+   - 在 GitHub 仓库进入 `Actions → Build iOS IPA → Run workflow`；
+   - 填写你的 Edgeless HTTPS 地址（或在仓库 `Settings → Secrets and variables → Actions` 预先配置 `EDGELESS_APP_URL` 与可选的 `EDGELESS_IMG_DOMAIN`）；
+   - 等待 `macos-latest` 构建完成后，在运行页面的 Artifacts 中下载未签名安装包 **`edgeless-ios-unsigned.ipa`**。
+2. **macOS 本地编译**（需已安装 Xcode）：
+   ```bash
+   cd mobile/ios
+   pnpm install --ignore-workspace --frozen-lockfile
+   EDGELESS_APP_URL="https://note.example.com" pnpm run build:ipa
+   ```
+3. **安装到 iPhone / iPad**：
+   - 使用 **SideStore / AltStore / Sideloadly**（免费个人 Apple ID 需每 7 天续签）；
+   - 或在兼容系统上通过 **TrollStore（巨魔商店）** 永久免签安装，或使用个人苹果开发者证书签名安装。
+
+更多细节见 [mobile/ios/README.md](mobile/ios/README.md)。
+
+### Android 端（Capacitor APK）
+
+基于 Capacitor 8 的独立 Android 原生外壳，支持暖纸沉浸式状态栏、系统返回手势、系统「分享 → Edgeless」导入中转站及原文件直接下载至 `下载/Edgeless/`。本地构建与 GitHub Actions 云端打包步骤见 [mobile/android/README.md](mobile/android/README.md)。
 
 ## 备份与恢复
 

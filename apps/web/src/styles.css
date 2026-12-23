@@ -478,7 +478,8 @@ button.nav-item:is([aria-current], [data-active=true]), .drawer-toggle[aria-expa
 .editor-pane { display: flex; flex-direction: column; overflow: hidden; }
 @media (width >= 768px) {
   .editor-pane { position: relative; container-type: inline-size; }
-  .editor-pane .canvas-container:has(.tlui-dialog__overlay) { z-index: 4; }
+  .editor-pane .canvas-container:has(.tlui-dialog__overlay, .toolbar-style-popover, [data-panel=toolbar] .capsule-tooltip-anchor:is(:hover, :has(:focus-visible))) { z-index: 4; }
+  .editor-pane .floating-canvas-panel[data-panel=top-capsule]:has(.capsule-popover, .capsule-tooltip-anchor:is(:hover, :has(:focus-visible))) { z-index: 5; }
 }
 @media (768px <= width < 824px) {
   .workspace:has(.editor-pane) .sidebar:not([data-collapsed=true]) { --sidebar-width: clamp(176px, calc(100vw - 592px), 232px); }

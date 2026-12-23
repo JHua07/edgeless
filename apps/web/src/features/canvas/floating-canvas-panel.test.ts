@@ -7,7 +7,7 @@ import {
   clampPanelPosition, getPanelDragPosition, readPanelCollapsed, readPanelPosition,
   savePanelCollapsed, savePanelPosition, togglePanelPin,
 } from './floating-canvas-panel-position'
-import { rectsOverlap, resolvePanelCollision } from './floating-panel-collision'
+import { rectsOverlap, resolveOverlayPlacement, resolvePanelCollision } from './floating-panel-collision'
 
 const hooks = vi.hoisted(() => ({ slot: 0, values: [] as unknown[] }))
 vi.mock('react', async importOriginal => ({
@@ -198,5 +198,49 @@ describe('floating panel collision avoidance', () => {
     )
     expect(result.collidedIds).toEqual(['dock-0'])
     expect(rectsOverlap({ ...result.position, ...draggedSize }, bottomDock, 8)).toBe(false)
+  })
+
+  it('flips tooltips and style popovers to the unobstructed side when another toolbar blocks the preferred side', () => {
+    const pane = { x: 0, y: 0, width: 1200, height: 800 }
+    const topCapsule = { x: 12, y: 12, width: 680, height: 48 }
+    // Drawing toolbar sits right below top-capsule; opening a style popover or tooltip upward would be occluded.
+    const opacityButton = { x: 420, y: 74, width: 34, height: 34 }
+    const popover = resolveOverlayPlacement({
+      anchor: opacityButton,
+      overlay: { width: 172, height: 46 },
+      bounds: pane,
+      obstacles: [topCapsule],
+      preferredSide: 'top',
+      align: 'center',
+      offset: 10,
+    })
+    expect(popover.side).toBe('bottom')
+
+    // When the drawing toolbar is docked near the bottom with clear space above, it stays on top.
+    const bottomButton = { x: 420, y: 744, width: 34, height: 34 }
+    const dockedPopover = resolveOverlayPlacement({
+      anchor: bottomButton,
+      overlay: { width: 172, height: 46 },
+      bounds: pane,
+      obstacles: [topCapsule],
+      preferredSide: 'top',
+      align: 'center',
+      offset: 10,
+    })
+    expect(dockedPopover.side).toBe('top')
+
+    // Top-bar tooltip flips upward if another floating toolbar sits right underneath it and space above is clear.
+    const floatedTopButton = { x: 240, y: 120, width: 32, height: 32 }
+    const toolbarBelow = { x: 120, y: 164, width: 420, height: 44 }
+    const tooltip = resolveOverlayPlacement({
+      anchor: floatedTopButton,
+      overlay: { width: 96, height: 28 },
+      bounds: pane,
+      obstacles: [toolbarBelow],
+      preferredSide: 'bottom',
+      align: 'center',
+      offset: 12,
+    })
+    expect(tooltip.side).toBe('top')
   })
 })

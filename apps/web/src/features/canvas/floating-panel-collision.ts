@@ -169,3 +169,113 @@ export function collectPanelObstacles(
   })
   return { obstacles, elements }
 }
+
+export type OverlayPlacement = {
+  side: 'top' | 'bottom'
+  left: number
+  maxHeight: number
+}
+
+function intersectionArea(a: Rect, b: Rect, pad = 4): number {
+  const xOverlap = Math.max(0, Math.min(a.x + a.width, b.x + b.width + pad) - Math.max(a.x, b.x - pad))
+  const yOverlap = Math.max(0, Math.min(a.y + a.height, b.y + b.height + pad) - Math.max(a.y, b.y - pad))
+  return xOverlap * yOverlap
+}
+
+export function resolveOverlayPlacement({
+  anchor,
+  overlay,
+  bounds,
+  obstacles,
+  preferredSide,
+  align,
+  offset = 10,
+}: {
+  anchor: Rect
+  overlay: Size
+  bounds: Rect
+  obstacles: readonly Rect[]
+  preferredSide: 'top' | 'bottom'
+  align: 'start' | 'center' | 'end'
+  offset?: number
+}): OverlayPlacement {
+  const preferredLeft = align === 'end'
+    ? anchor.x + anchor.width - overlay.width
+    : align === 'center'
+      ? anchor.x + (anchor.width - overlay.width) / 2
+      : anchor.x
+  const clampedX = Math.max(
+    bounds.x + PANEL_EDGE_MARGIN,
+    Math.min(preferredLeft, Math.max(bounds.x + PANEL_EDGE_MARGIN, bounds.x + bounds.width - PANEL_EDGE_MARGIN - overlay.width)),
+  )
+
+  const evaluate = (side: 'top' | 'bottom') => {
+    const rawY = side === 'bottom'
+      ? anchor.y + anchor.height + offset
+      : anchor.y - offset - overlay.height
+    const box: Rect = { x: clampedX, y: rawY, width: overlay.width, height: overlay.height }
+
+    let limit = side === 'bottom'
+      ? bounds.y + bounds.height - PANEL_EDGE_MARGIN
+      : bounds.y + PANEL_EDGE_MARGIN
+    let blockedArea = 0
+
+    for (const obs of obstacles) {
+      if (obs.width <= 0 || obs.height <= 0) continue
+      const horizOverlap = box.x < obs.x + obs.width + 4 && box.x + box.width + 4 > obs.x
+      if (horizOverlap) {
+        if (side === 'bottom' && obs.y >= anchor.y + anchor.height - 2) {
+          limit = Math.min(limit, obs.y - 6)
+        } else if (side === 'top' && obs.y + obs.height <= anchor.y + 2) {
+          limit = Math.max(limit, obs.y + obs.height + 6)
+        }
+      }
+      blockedArea += intersectionArea(box, obs, 4)
+    }
+
+    const available = side === 'bottom'
+      ? limit - (anchor.y + anchor.height + offset)
+      : (anchor.y - offset) - limit
+    const fitsBounds = side === 'bottom'
+      ? rawY + overlay.height <= bounds.y + bounds.height - PANEL_EDGE_MARGIN + 0.5
+      : rawY >= bounds.y + PANEL_EDGE_MARGIN - 0.5
+    const clear = fitsBounds && blockedArea === 0 && available >= overlay.height - 1
+
+    return { side, available: Math.max(0, available), fitsBounds, blockedArea, clear }
+  }
+
+  const primary = evaluate(preferredSide)
+  const alternate = evaluate(preferredSide === 'top' ? 'bottom' : 'top')
+
+  let chosen = primary
+  if (!primary.clear) {
+    if (alternate.clear) {
+      chosen = alternate
+    } else if (alternate.blockedArea < primary.blockedArea) {
+      chosen = alternate
+    } else if (alternate.blockedArea === primary.blockedArea && alternate.available > primary.available) {
+      chosen = alternate
+    }
+  }
+
+  return {
+    side: chosen.side,
+    left: clampedX - anchor.x,
+    maxHeight: Math.max(0, chosen.available),
+  }
+}
+
+export function collectOverlayObstacles(anchor: HTMLElement): Rect[] {
+  const container = anchor.closest('.editor-pane')
+  if (!container) return []
+  const hostPanel = anchor.closest<HTMLElement>('[data-panel], .canvas-bottom-left-dock')
+  const obstacles: Rect[] = []
+  const nodes = container.querySelectorAll<HTMLElement>('[data-panel], .canvas-bottom-left-dock')
+  nodes.forEach(node => {
+    if (node === hostPanel || node.contains(anchor) || (hostPanel && (hostPanel.contains(node) || node.contains(hostPanel)))) return
+    const rect = node.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return
+    obstacles.push({ x: rect.left, y: rect.top, width: rect.width, height: rect.height })
+  })
+  return obstacles
+}

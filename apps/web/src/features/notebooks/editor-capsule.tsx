@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
+import { collectOverlayObstacles, resolveOverlayPlacement } from '../canvas/floating-panel-collision'
 
 function placeCapsuleOverlay(anchor: HTMLElement, overlay: HTMLElement, align: 'start' | 'center' | 'end') {
   const pane = anchor.closest('.editor-pane')
@@ -7,14 +8,20 @@ function placeCapsuleOverlay(anchor: HTMLElement, overlay: HTMLElement, align: '
   const bounds = pane.getBoundingClientRect()
   const rect = anchor.getBoundingClientRect()
   const width = overlay.offsetWidth
-  const preferred = align === 'end' ? rect.width - width : align === 'center' ? (rect.width - width) / 2 : 0
-  const left = Math.max(bounds.left + 8 - rect.left, Math.min(preferred, bounds.right - 8 - rect.left - width))
-  const below = bounds.bottom - rect.bottom - 20
-  const above = rect.top - bounds.top - 20
-  const flip = overlay.scrollHeight + 2 > below && above > below
-  overlay.dataset.side = flip ? 'top' : 'bottom'
-  overlay.style.setProperty('--capsule-overlay-left', `${left}px`)
-  overlay.style.setProperty('--capsule-overlay-height', `${Math.max(0, flip ? above : below)}px`)
+  const height = Math.max(overlay.offsetHeight, overlay.scrollHeight)
+  const inBottomToolbar = Boolean(anchor.closest('[data-panel=toolbar]'))
+  const placement = resolveOverlayPlacement({
+    anchor: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+    overlay: { width, height },
+    bounds: { x: bounds.left, y: bounds.top, width: bounds.width, height: bounds.height },
+    obstacles: collectOverlayObstacles(anchor),
+    preferredSide: inBottomToolbar ? 'top' : 'bottom',
+    align,
+    offset: 12,
+  })
+  overlay.dataset.side = placement.side
+  overlay.style.setProperty('--capsule-overlay-left', `${placement.left}px`)
+  overlay.style.setProperty('--capsule-overlay-height', `${placement.maxHeight}px`)
 }
 
 export function CapsuleTooltip({ label, children }: { label: string, children: ReactNode }) {

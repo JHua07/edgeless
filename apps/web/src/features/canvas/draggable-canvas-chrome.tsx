@@ -16,6 +16,7 @@ import { CapsuleTooltip } from '../notebooks/editor-capsule'
 import { CanvasNavigationContext } from './canvas-navigation'
 import { FloatingCanvasPanel } from './floating-canvas-panel'
 import { readPanelCollapsed, savePanelCollapsed } from './floating-canvas-panel-position'
+import { collectOverlayObstacles, resolveOverlayPlacement } from './floating-panel-collision'
 
 type StyleMenuKey = 'color' | 'opacity' | 'fill' | 'dash' | 'size' | 'text' | 'shape'
 
@@ -79,14 +80,19 @@ function placeStylePopover(anchor: HTMLElement, overlay: HTMLElement) {
   const bounds = pane.getBoundingClientRect()
   const rect = anchor.getBoundingClientRect()
   const width = overlay.offsetWidth || 168
-  const preferred = (rect.width - width) / 2
-  const left = Math.max(bounds.left + 8 - rect.left, Math.min(preferred, bounds.right - 8 - rect.left - width))
-  const above = rect.top - bounds.top - 20
-  const below = bounds.bottom - rect.bottom - 20
-  const openBelow = overlay.scrollHeight + 2 > above && below > above
-  overlay.dataset.side = openBelow ? 'bottom' : 'top'
-  overlay.style.setProperty('--style-popover-left', `${left}px`)
-  overlay.style.setProperty('--style-popover-height', `${Math.max(96, openBelow ? below : above)}px`)
+  const height = Math.max(overlay.offsetHeight, overlay.scrollHeight) || 56
+  const placement = resolveOverlayPlacement({
+    anchor: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+    overlay: { width, height },
+    bounds: { x: bounds.left, y: bounds.top, width: bounds.width, height: bounds.height },
+    obstacles: collectOverlayObstacles(anchor),
+    preferredSide: 'top',
+    align: 'center',
+    offset: 10,
+  })
+  overlay.dataset.side = placement.side
+  overlay.style.setProperty('--style-popover-left', `${placement.left}px`)
+  overlay.style.setProperty('--style-popover-height', `${Math.max(72, placement.maxHeight)}px`)
 }
 
 function SplitStyleItem({ label, open, onToggle, onClose, shield, icon, popoverClassName, children }: {

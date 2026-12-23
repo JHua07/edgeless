@@ -32,6 +32,7 @@ export function createCanvasSchema() {
   const props = {
     w: T.number, h: T.number, assetId: T.string.nullable(), fileName: T.string, mime: T.string,
     size: T.number, status: T.literalEnum('uploading', 'ready', 'failed'), progress: T.number,
+    displayMode: T.literalEnum('sticker', 'window').optional(),
   } satisfies Validators<EdgelessFileShapeProps>
   const mindmap = {
     w: T.number, h: T.number, text: T.string, treeId: T.string, parentId: T.string.nullable(),

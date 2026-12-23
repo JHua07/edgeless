@@ -4,7 +4,7 @@ import {
 } from '@edgeless/shared'
 import type { DropListResponse, DropWithAsset, EdgelessFileShapeProps } from '@edgeless/shared'
 import { useQueryClient } from '@tanstack/react-query'
-import { FileUp, Send } from 'lucide-react'
+import { FileUp, ImagePlus, Send } from 'lucide-react'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -33,6 +33,14 @@ export type CanvasTransferProps = {
   onEditingCheckChange: (check: (() => boolean) | null) => void
   onDropSent: (drop: DropWithAsset) => void
 }
+
+const documentFileTypes = [
+  '.pdf', '.md', '.markdown', '.mdx', '.docx', '.doc', '.xlsx', '.xls', '.pptx', '.ppt', '.txt', '.json', '.csv', '.tsv',
+  'application/pdf', 'text/markdown', 'text/plain', 'text/csv', 'application/json',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+].join(',')
 
 function insertDrop(editor: Editor, drop: DropWithAsset, point = editor.getViewportPageBounds().center) {
   if (drop.status !== 'ready' || editor.getIsReadonly()) throw new Error('无法插入画布')
@@ -71,7 +79,7 @@ function insertDrop(editor: Editor, drop: DropWithAsset, point = editor.getViewp
         id, type: EDGELESS_FILE_SHAPE_TYPE, x: point.x - size.w / 2, y: point.y - size.h / 2,
         props: {
           ...size, assetId: asset.id, fileName,
-          mime: asset.mime, size: asset.size, status: 'ready', progress: 100,
+          mime: asset.mime, size: asset.size, status: 'ready', progress: 100, displayMode: 'sticker',
         },
       })
     } else throw new Error('中转站文件已不可用')
@@ -79,7 +87,7 @@ function insertDrop(editor: Editor, drop: DropWithAsset, point = editor.getViewp
   })
 }
 
-export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckChange, onDropSent, pdfTarget, mobile }: CanvasTransferProps & {
+export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckChange, onDropSent, pdfTarget: fileInsertTarget, mobile }: CanvasTransferProps & {
   pdfTarget: HTMLElement | null
   mobile: boolean
 }) {
@@ -91,6 +99,8 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckC
   const client = useQueryClient()
   const [sending, setSending] = useState(false)
   const [pdfQueue, setPdfQueue] = useState<PdfImportRequest[]>([])
+  const documentPicker = useRef<HTMLInputElement>(null)
+  const imagePicker = useRef<HTMLInputElement>(null)
   const pdfPicker = useRef<HTMLInputElement>(null)
   const pdfTrigger = useRef<HTMLButtonElement>(null)
   const readonly = useValue('canvas readonly', () => editor.getIsReadonly(), [editor])
@@ -181,7 +191,7 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckC
           id, file, type: EDGELESS_FILE_SHAPE_TYPE, x: center.x - size.w / 2, y,
           props: {
             ...size, assetId: null, fileName: file.name, mime: file.type, size: file.size,
-            status: 'uploading' as const, progress: 0,
+            status: 'uploading' as const, progress: 0, displayMode: 'sticker' as const,
           },
         }
       })
@@ -205,7 +215,7 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckC
           })
           if (!controller.signal.aborted && pending.has(id)) {
             settleFileUpload(editor, id, asset)
-            // Also save pasted/dropped documents into Transfer Station without re-uploading bytes.
+            // Reuse the uploaded asset when adding documents to the Transfer Station.
             void sendExistingAsset(asset, 'file').then(onDropSent).catch(() => {})
           }
           void client.invalidateQueries({ queryKey: assetsKey })
@@ -220,12 +230,34 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckC
       await Promise.all(transfers)
     }
     editor.registerExternalContentHandler('files', ({ files, point }) => handleFiles(files, point))
+    // tldraw returns after creating the image shapes and updates their assets after upload.
+    const stopWatchingAssets = editor.sideEffects.registerAfterChangeHandler('asset', (previous, next, source) => {
+      if (source === 'user' && next.type === 'image' && typeof next.meta.edgelessAssetId === 'string'
+        && next.meta.edgelessAssetId !== previous.meta.edgelessAssetId) {
+        void client.invalidateQueries({ queryKey: assetsKey })
+      }
+    })
     return () => {
       editor.registerExternalContentHandler('files', null)
+      stopWatchingAssets()
       for (const id of pending) settleFileUpload(editor, id)
       controller.abort()
     }
   }, [addToast, client, editor, onDropSent, toasts])
+
+  async function insertPickedFiles(input: HTMLInputElement, imagesOnly = false) {
+    const files = Array.from(input.files ?? [])
+    input.value = ''
+    if (editor.getIsReadonly()) return
+    const picked = imagesOnly ? files.filter(file => {
+      if (file.type.startsWith('image/')) return true
+      addToast({ title: `「${file.name}」不是图片文件。`, severity: 'error' })
+      return false
+    }) : files
+    if (picked.length) {
+      await editor.putExternalContent({ type: 'files', files: picked, point: editor.getViewportPageBounds().center })
+    }
+  }
 
   async function sendSelection() {
     const shapes = editor.getSelectedShapes()
@@ -272,11 +304,19 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckC
 
   const closePdf = () => setPdfQueue(queue => queue.slice(1))
   return <>
-    {pdfTarget && createPortal(<>
-      <input ref={pdfPicker} type="file" accept=".pdf,application/pdf" hidden onChange={event => {
+    {fileInsertTarget && createPortal(<>
+      <input ref={documentPicker} type="file" accept={documentFileTypes} multiple hidden disabled={readonly}
+        onChange={event => insertPickedFiles(event.currentTarget)} />
+      <CanvasCommandButton mobile={mobile} label="插入文档 / PDF（贴纸与窗口预览）" mobileLabel="插入文档" disabled={readonly}
+        icon={<FileUp size={mobile ? 15 : 17} aria-hidden="true" />} onClick={() => documentPicker.current?.click()} />
+      <input ref={imagePicker} type="file" accept="image/*" multiple hidden disabled={readonly}
+        onChange={event => insertPickedFiles(event.currentTarget, true)} />
+      <CanvasCommandButton mobile={mobile} label="插入图片" mobileLabel="插入图片" disabled={readonly}
+        icon={<ImagePlus size={mobile ? 15 : 17} aria-hidden="true" />} onClick={() => imagePicker.current?.click()} />
+      <input ref={pdfPicker} type="file" accept=".pdf,application/pdf" hidden disabled={readonly} onChange={event => {
         const file = event.currentTarget.files?.[0]
         event.currentTarget.value = ''
-        if (!file || readonly) return
+        if (!file || editor.getIsReadonly()) return
         if (!isPdfFile(file) || file.size > maxAssetSize) {
           addToast({ title: '请选择不超过 20 MiB 的 PDF 文件。', severity: 'error' })
           return
@@ -285,9 +325,9 @@ export function CanvasTransfer({ transferTarget, onInsertChange, onEditingCheckC
         setPdfQueue(queue => [...queue, { id: crypto.randomUUID(), file,
           point: { x: center.x, y: center.y - 150 }, returnFocus: pdfTrigger.current }])
       }} />
-      <CanvasCommandButton mobile={mobile} label="导入 PDF" mobileLabel="导入 PDF" ref={pdfTrigger} disabled={readonly}
+      <CanvasCommandButton mobile={mobile} label="拆分 PDF 逐页批注" mobileLabel="拆分 PDF" ref={pdfTrigger} disabled={readonly}
         icon={<PdfUploadIcon />} mobileIcon={<FileUp size={15} aria-hidden="true" />} onClick={() => pdfPicker.current?.click()} />
-    </>, pdfTarget)}
+    </>, fileInsertTarget)}
     {pdfQueue[0] && <PdfImportDialog key={pdfQueue[0].id} request={pdfQueue[0]} editor={editor} close={closePdf} completed={() => {
       closePdf()
       void client.invalidateQueries({ queryKey: assetsKey })

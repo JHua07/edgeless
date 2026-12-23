@@ -212,9 +212,10 @@ export const backupStatusSchema = z.object({
 })
 
 export const EDGELESS_FILE_SHAPE_TYPE = 'edgeless-file' as const
+export type EdgelessFileDisplayMode = 'sticker' | 'window'
 export type EdgelessFileShapeProps = {
   w: number, h: number, assetId: string | null, fileName: string, mime: string, size: number,
-  status: DropStatus, progress: number,
+  status: DropStatus, progress: number, displayMode?: EdgelessFileDisplayMode,
 }
 export type DropWithAsset = z.infer<typeof dropWithAssetSchema>
 export type DropInitRequest = z.infer<typeof dropInitRequestSchema>

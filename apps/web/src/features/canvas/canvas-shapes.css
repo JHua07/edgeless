@@ -90,27 +90,52 @@
 }
 .markdown-export { height: 100%; overflow: hidden; }
 .canvas-pdf-page { background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow-sm); }
+.canvas-pdf-page[data-locked="true"] { box-shadow: 0 0 0 2px var(--warm), var(--shadow-sm); }
 .canvas-pdf-page > img { display: block; width: 100%; height: 100%; }
+.canvas-pdf-page .pdf-page-bar,
+.canvas-pdf-page .pdf-page-actions,
+.canvas-pdf-page .pdf-page-actions .canvas-card-action { pointer-events: all !important; }
 .pdf-page-bar {
+  box-sizing: border-box;
   position: absolute;
   bottom: 100%;
   left: 0;
-  min-width: min(100%, 400px);
   width: 100%;
   height: 27px;
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 0 5px;
-  color: var(--ink-secondary);
-  background: var(--bg-subtle);
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line);
   border-radius: var(--radius-control) var(--radius-control) 0 0;
   font: 12px var(--font-ui);
   font-variant-numeric: tabular-nums;
 }
+.canvas-pdf-page[data-locked="true"] .pdf-page-bar { box-shadow: 0 0 0 2px var(--warm); }
 .pdf-page-bar > strong { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pdf-lock-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 5px;
+  border-radius: var(--radius-pill);
+  color: var(--ink);
+  background: var(--warm-soft);
+  font-weight: 650;
+  white-space: nowrap;
+}
+.pdf-lock-badge > svg { color: var(--warm); }
 .pdf-page-actions { display: flex; align-items: center; gap: 4px; }
-.pdf-page-actions .canvas-card-action { font-size: 11px; padding: 2px 5px; text-decoration: none; }
+.pdf-page-actions .canvas-card-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  padding: 2px 5px;
+  text-decoration: none;
+}
 .pdf-range { display: grid; border: 0; padding: 0; grid-template-columns: 1fr 1fr; gap: 10px; }
 .pdf-range legend { padding-bottom: 8px; }
 .pdf-dialog-actions { flex-wrap: wrap; }

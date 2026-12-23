@@ -1,12 +1,24 @@
-import type { Notebook } from '@edgeless/shared'
+import { EDGELESS_FILE_SHAPE_TYPE, EDGELESS_PDF_PAGE_SHAPE_TYPE } from '@edgeless/shared'
+import type { Asset, DropWithAsset, Notebook } from '@edgeless/shared'
 import { readFileSync } from 'node:fs'
 import { Children, isValidElement } from 'react'
 import type { ReactElement, ReactNode } from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { createShapeId, HTMLContainer, PageRecordType } from 'tldraw'
+import type { TLShape } from 'tldraw'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import { maxAssetSize } from '../../lib/files'
 import { Shell } from '../../shell'
+import { findOrUploadAsset } from '../canvas/asset-store'
 import { CanvasBottomLeftDock } from '../canvas/canvas-bottom-left-dock'
+import { CanvasCommandButton } from '../canvas/canvas-command-button'
+import { CanvasTransfer } from '../canvas/canvas-transfer'
 import { FloatingCanvasPanel } from '../canvas/floating-canvas-panel'
 import { CanvasActions, CanvasHistory, CanvasPages, CanvasZoom } from '../canvas/canvas-navigation'
+import { settleFileUpload } from '../canvas/edgeless-file-shape'
+import { PdfImportDialog } from '../canvas/shapes/pdf/pdf-dialog'
+import { EdgelessPdfPageShapeUtil } from '../canvas/shapes/pdf/pdf-shape'
+import { sendExistingAsset } from '../drops/drop-actions'
+import { assetsKey } from '../gallery/asset-queries'
 import { CapsuleButton, CapsulePopover, CapsuleTooltip } from './editor-capsule'
 import { NotebookActions } from './notebook-actions'
 import { NotebookEditor } from './notebook-editor'
@@ -24,12 +36,16 @@ const notebook: Notebook = {
 
 // The project runs Vitest in Node. Instantiate each component's tree with persistent
 // hook slots so the tests can invoke its rendered event handlers across rerenders.
-const hooks = vi.hoisted(() => ({ nextSlot: null as null | ((init: () => unknown) => [unknown, (value: unknown) => void]) }))
+const hooks = vi.hoisted(() => ({
+  nextSlot: null as null | ((init: () => unknown) => [unknown, (value: unknown) => void]),
+  effects: null as null | Array<() => void | (() => void)>,
+}))
 vi.mock('react', async importOriginal => ({
   ...await importOriginal<typeof import('react')>(),
   useState: (value: unknown) => hooks.nextSlot!(() => typeof value === 'function' ? value() : value),
   useRef: (value: unknown) => hooks.nextSlot!(() => ({ current: value }))[0],
-  useEffect: () => {},
+  useEffect: (effect: () => void | (() => void)) => { hooks.effects?.push(effect) },
+  useEffectEvent: (callback: unknown) => callback,
   useLayoutEffect: () => {},
   useId: () => 'test-popover',
   useCallback: (callback: unknown) => callback,
@@ -39,16 +55,35 @@ const canvasEditor = vi.hoisted(() => ({
   getZoomLevel: vi.fn(() => 1.195), zoomIn: vi.fn(), zoomOut: vi.fn(), resetZoom: vi.fn(), zoomToFit: vi.fn(),
   getPages: vi.fn(() => [{ id: 'page:one', name: 'Page 1' }, { id: 'page:two', name: 'Page 2' }]),
   getCurrentPageId: vi.fn(() => 'page:one'), setCurrentPage: vi.fn(), createPage: vi.fn(),
-  updatePage: vi.fn(), deletePage: vi.fn(), markHistoryStoppingPoint: vi.fn(), options: { maxPages: 12 },
+  updatePage: vi.fn(), deletePage: vi.fn(), markHistoryStoppingPoint: vi.fn(), options: { maxPages: 12, maxFilesAtOnce: 8 },
   getCanUndo: vi.fn(() => false), getCanRedo: vi.fn(() => false), undo: vi.fn(), redo: vi.fn(),
   getSelectedShapeIds: vi.fn(() => ['shape:one']), duplicateShapes: vi.fn(), deleteShapes: vi.fn(),
   isIn: vi.fn(() => true), selectAll: vi.fn(), getInstanceState: vi.fn(() => ({ isGridMode: false })),
   updateInstanceState: vi.fn(),
+  getIsReadonly: vi.fn(() => false), getEditingShapeId: vi.fn(),
+  getContainer: () => ({ addEventListener: vi.fn(), removeEventListener: vi.fn() }),
+  getViewportPageBounds: () => ({ center: { x: 500, y: 400 } }),
+  getShape: vi.fn<() => TLShape | undefined>(), toggleLock: vi.fn(), updateShape: vi.fn(),
+  run: vi.fn((fn: () => void, _options?: object) => fn()),
+  createShape: vi.fn(), createShapes: vi.fn(), select: vi.fn(), putExternalContent: vi.fn(),
+  registerExternalContentHandler: vi.fn<(type: string, handler: null | ((content: { files: File[], point: { x: number, y: number } }) => Promise<void>)) => void>(),
+  sideEffects: { registerAfterChangeHandler: vi.fn<(type: string, handler: (prev: object, next: object, source: string) => void) => () => void>(() => () => {}) },
 }))
-vi.mock('tldraw', () => ({
+const feedback = vi.hoisted(() => ({ toasts: { addToast: vi.fn() }, client: { invalidateQueries: vi.fn() }, insertImages: vi.fn() }))
+vi.mock('tldraw', async importOriginal => ({
+  ...await importOriginal<typeof import('tldraw')>(),
   useEditor: () => canvasEditor,
   useValue: (_: string, getValue: () => unknown) => getValue(),
   PageRecordType: { createId: () => 'page:new' },
+  useToasts: () => feedback.toasts,
+  useTranslation: () => (key: string) => key,
+  defaultHandleExternalFileContent: feedback.insertImages,
+}))
+vi.mock('../canvas/asset-store', () => ({ findOrUploadAsset: vi.fn() }))
+vi.mock('../canvas/edgeless-file-shape', () => ({ cardSizeForFile: () => ({ w: 210, h: 78 }), settleFileUpload: vi.fn() }))
+vi.mock('../canvas/shapes/pdf/pdf-dialog', () => ({ PdfImportDialog: () => null }))
+vi.mock('../drops/drop-actions', async importOriginal => ({
+  ...await importOriginal<typeof import('../drops/drop-actions')>(), sendExistingAsset: vi.fn(),
 }))
 vi.mock('react-dom', async importOriginal => ({
   ...await importOriginal<typeof import('react-dom')>(),
@@ -58,7 +93,7 @@ vi.mock('zustand', () => ({ create: () => (initialize: () => unknown) => () => i
 vi.mock('@tanstack/react-query', () => ({
   QueryClient: class {},
   QueryClientProvider: () => null,
-  useQueryClient: () => ({}),
+  useQueryClient: () => feedback.client,
   useQuery: ({ queryKey }: { queryKey: unknown[] }) => ({
     data: queryKey.includes(notebook.id) ? notebook : undefined, isFetchedAfterMount: true,
   }),
@@ -136,7 +171,10 @@ function openNotebook(width: number) {
   return { renderEditor, renderWorkspace }
 }
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.clearAllMocks()
+})
 
 it('shows paper previews for each notebook background in the grid and keeps compact entries preview-free', () => {
   const backgrounds = ['plain', 'dots', 'grid', 'lines'] as const
@@ -175,6 +213,7 @@ it('opens a mobile notebook in reading mode with one compact row and no editing 
 })
 
 it('reveals one horizontally scrollable editing strip and removes it on return to reading', () => {
+  vi.stubGlobal('localStorage', { getItem: () => 'true' })
   const { renderEditor } = openNotebook(767)
   click(button(renderEditor(), '编辑'))
   const editing = renderEditor()
@@ -182,6 +221,11 @@ it('reveals one horizontally scrollable editing strip and removes it on return t
   expect(canvas(editing).props).toMatchObject({ mobile: true, pagesTarget: null, historyTarget: null, actionsTarget: null })
   const strips = elements(editing).filter(({ props }) => props.className === 'mobile-editor-strip')
   expect(strips).toHaveLength(1)
+  const fileHost = byClass(strips[0], 'canvas-file-insert-host')!
+  const setTarget = fileHost.props.ref as (target: unknown) => void
+  const target = {}
+  setTarget(target)
+  expect(canvas(renderEditor()).props.pdfTarget).toBe(target)
   expect(styles).toMatch(/\.mobile-editor-strip\s*\{[^}]*flex-wrap:\s*nowrap;\s*overflow-x:\s*auto/)
   click(button(editing, '阅读'))
   const reading = renderEditor()
@@ -192,6 +236,174 @@ it('reveals one horizontally scrollable editing strip and removes it on return t
 function renderComponent<P>(root: ReactNode, component: (props: P) => ReactElement) {
   return component(byType(root, component)!.props as P)
 }
+
+function mountFileCommands(width: number) {
+  const mobile = width < 768
+  const { renderEditor } = openNotebook(width)
+  if (mobile) click(button(renderEditor(), '编辑'))
+  const target = {} as HTMLElement
+  const host = byClass(renderEditor(), 'canvas-file-insert-host')!
+  const setTarget = host.props.ref as (target: HTMLElement) => void
+  setTarget(target)
+  expect(canvas(renderEditor()).props.pdfTarget).toBe(target)
+
+  const onInsertChange = vi.fn()
+  const onDropSent = vi.fn()
+  const render = instance()
+  const view = () => render(() => CanvasTransfer({
+    mobile, pdfTarget: target, transferTarget: null, onInsertChange, onDropSent, onEditingCheckChange: vi.fn(),
+  }))
+  hooks.effects = []
+  try {
+    view()
+    for (const effect of hooks.effects) {
+      const dispose = effect()
+      if (dispose) onTestFinished(dispose)
+    }
+  } finally {
+    hooks.effects = null
+  }
+  const fileHandler = canvasEditor.registerExternalContentHandler.mock.lastCall![1]!
+  canvasEditor.putExternalContent.mockImplementation(fileHandler)
+  return { view, onInsertChange, onDropSent }
+}
+
+function chooseFiles(input: Element, ...files: File[]) {
+  const currentTarget = { files, value: files[0]?.name }
+  const change = input.props.onChange as (event: { currentTarget: typeof currentTarget }) => Promise<void> | void
+  const result = change({ currentTarget })
+  expect(currentTarget.value).toBe('')
+  return result
+}
+
+it.each([375, 1280])('opens the standalone image picker beside the document picker at %i px', async width => {
+  const { view } = mountFileCommands(width)
+  const commands = elements(view()).filter(({ type }) => type === CanvasCommandButton)
+  expect(commands.map(({ props }) => props.label)).toEqual(['插入文档 / PDF（贴纸与窗口预览）', '插入图片', '拆分 PDF 逐页批注'])
+  const imageInput = elements(view()).find(({ type, props }) => type === 'input' && props.accept === 'image/*')!
+  expect(imageInput.props).toMatchObject({ type: 'file', multiple: true, hidden: true, disabled: false })
+  const openPicker = vi.fn()
+  const inputRef = imageInput.props.ref as { current: { click: typeof openPicker } }
+  inputRef.current = { click: openPicker }
+  function imageButton() {
+    const command = elements(view()).find(({ type, props }) => type === CanvasCommandButton && props.label === '插入图片')!
+    const rendered = renderComponent(command, CanvasCommandButton)
+    return button(width < 768 ? rendered : renderComponent(rendered, CapsuleButton), '插入图片')
+  }
+  click(imageButton())
+  expect(openPicker).toHaveBeenCalledOnce()
+  const image = new File(['image'], 'photo.png', { type: 'image/png' })
+  const oversized = new File([], 'large.png', { type: 'image/png' })
+  Object.defineProperty(oversized, 'size', { value: maxAssetSize + 1 })
+  const text = new File([], 'notes.txt', { type: 'text/plain' })
+  await chooseFiles(imageInput, image, oversized, text)
+  expect(feedback.toasts.addToast).toHaveBeenCalledWith({ title: '「notes.txt」不是图片文件。', severity: 'error' })
+  expect(feedback.toasts.addToast).toHaveBeenCalledWith({ title: '「large.png」超过 20 MiB。', severity: 'error' })
+  expect(feedback.insertImages).toHaveBeenCalledWith(canvasEditor, { files: [image], point: { x: 500, y: 400 } }, expect.any(Object))
+  expect(canvasEditor.createShapes).not.toHaveBeenCalled()
+  expect(feedback.client.invalidateQueries).not.toHaveBeenCalled()
+  const [type, onAssetChange] = canvasEditor.sideEffects.registerAfterChangeHandler.mock.lastCall!
+  expect(type).toBe('asset')
+  onAssetChange({ type: 'image', meta: {} }, { type: 'image', meta: { edgelessAssetId: 'image-1' } }, 'user')
+  expect(feedback.client.invalidateQueries).toHaveBeenCalledWith({ queryKey: assetsKey })
+
+  canvasEditor.getIsReadonly.mockReturnValueOnce(true)
+  expect(imageButton().props).toMatchObject(width < 768 ? { disabled: true } : { 'aria-disabled': true, onClick: undefined })
+  canvasEditor.getIsReadonly.mockReturnValueOnce(true)
+  await chooseFiles(imageInput, image)
+  expect(feedback.insertImages).toHaveBeenCalledOnce()
+})
+
+it('inserts PDFs and other documents as stickers and opens the page splitter only from its own picker', async () => {
+  const { view, onInsertChange, onDropSent } = mountFileCommands(1280)
+  const pdf = new File(['%PDF-'], 'notes.pdf', { type: 'application/pdf' })
+  const docx = new File(['document'], 'notes.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })
+  function asset(file: File): Asset {
+    return {
+      id: file.name, sha256: '0'.repeat(64), originalName: file.name, mime: file.type, size: file.size,
+      width: null, height: null, storageKey: file.name, previewKey: null, thumbKey: null, visibility: 'private',
+      publicSlug: null, createdAt: 1,
+    }
+  }
+  const pdfAsset = asset(pdf)
+  const docxAsset = asset(docx)
+  function drop(asset: Asset, seq: number): DropWithAsset {
+    return {
+      seq, clientId: 'device', kind: 'file', status: 'ready', textContent: null, assetId: asset.id, deviceLabel: null,
+      pinned: false, createdAt: 1, deletedAt: null, asset, fileName: asset.originalName, fileSize: asset.size,
+    }
+  }
+  const pdfDrop = drop(pdfAsset, 1)
+  const docxDrop = drop(docxAsset, 2)
+  vi.mocked(findOrUploadAsset).mockResolvedValueOnce(pdfAsset).mockResolvedValueOnce(docxAsset)
+  vi.mocked(sendExistingAsset).mockResolvedValueOnce(pdfDrop).mockResolvedValueOnce(docxDrop)
+  const documentPicker = elements(view()).find(({ type, props }) => type === 'input' && String(props.accept).includes('.docx'))!
+  expect(documentPicker.props).toMatchObject({ multiple: true, hidden: true })
+  expect(String(documentPicker.props.accept).split(',')).toEqual(expect.arrayContaining(['.pdf', '.md', '.xlsx', '.pptx', '.json', '.tsv']))
+  await chooseFiles(documentPicker, pdf, docx)
+  expect(byType(view(), PdfImportDialog)).toBeUndefined()
+  expect(canvasEditor.createShapes).toHaveBeenCalledOnce()
+  const [shapes] = canvasEditor.createShapes.mock.lastCall!
+  expect(shapes).toEqual([pdf, docx].map(file => expect.objectContaining({
+    type: EDGELESS_FILE_SHAPE_TYPE, props: expect.objectContaining({ fileName: file.name, displayMode: 'sticker' }),
+  })))
+  expect(canvasEditor.select).toHaveBeenCalledWith(shapes[0].id, shapes[1].id)
+  expect(settleFileUpload).toHaveBeenCalledWith(canvasEditor, shapes[0].id, pdfAsset)
+  expect(settleFileUpload).toHaveBeenCalledWith(canvasEditor, shapes[1].id, docxAsset)
+  for (const item of [pdfDrop, docxDrop]) {
+    expect(sendExistingAsset).toHaveBeenCalledWith(item.asset, 'file')
+    expect(onDropSent).toHaveBeenCalledWith(item)
+  }
+  const [insert] = onInsertChange.mock.lastCall!
+  insert(pdfDrop)
+  expect(canvasEditor.createShape).toHaveBeenCalledWith(expect.objectContaining({
+    type: EDGELESS_FILE_SHAPE_TYPE, x: 395, y: 361,
+    props: expect.objectContaining({ w: 210, h: 78, status: 'ready', assetId: pdfAsset.id, displayMode: 'sticker' }),
+  }))
+
+  const splitPicker = elements(view()).find(({ type, props }) => type === 'input' && props.accept === '.pdf,application/pdf')!
+  await chooseFiles(splitPicker, pdf)
+  expect(byType(view(), PdfImportDialog)?.props.request).toMatchObject({ file: pdf })
+  expect(findOrUploadAsset).toHaveBeenCalledTimes(2)
+})
+
+it('shows the PDF lock state and confirms lock and unlock, including when unlocking needs to bypass the shape lock', () => {
+  const util = EdgelessPdfPageShapeUtil.prototype
+  const id = createShapeId('pdf')
+  let shape: Extract<TLShape, { type: typeof EDGELESS_PDF_PAGE_SHAPE_TYPE }> = {
+    id, typeName: 'shape', type: EDGELESS_PDF_PAGE_SHAPE_TYPE, parentId: PageRecordType.createId('notebook'),
+    index: 'a1' as TLShape['index'], x: 0, y: 0, rotation: 0, isLocked: false, opacity: 1, meta: {},
+    props: { ...util.getDefaultProps(), fileName: 'notes.pdf' },
+  }
+  canvasEditor.getShape.mockImplementation(() => shape)
+  onTestFinished(() => { canvasEditor.getShape.mockReset() })
+  canvasEditor.toggleLock.mockImplementationOnce(() => { shape = { ...shape, isLocked: true } })
+  canvasEditor.updateShape.mockImplementationOnce(({ isLocked }) => { shape = { ...shape, isLocked } })
+  const render = instance()
+  const view = () => {
+    const card = util.component(shape) as Element
+    return render(() => (card.type as (props: Element['props']) => ReactElement)(card.props))
+  }
+  expect(button(view(), '锁定').props['aria-pressed']).toBe(false)
+  click(button(view(), '锁定'))
+  expect(canvasEditor.markHistoryStoppingPoint).toHaveBeenLastCalledWith('lock PDF page')
+  expect(canvasEditor.toggleLock).toHaveBeenLastCalledWith([id])
+  expect(byType(view(), HTMLContainer)?.props['data-locked']).toBe('true')
+  expect(byClass(view(), 'pdf-lock-badge')).toBeDefined()
+  expect(button(view(), '解锁').props['aria-pressed']).toBe(true)
+  expect(feedback.toasts.addToast).toHaveBeenLastCalledWith({ title: '已锁定 PDF 页面（可直接在上方批注）', severity: 'info' })
+
+  click(button(view(), '解锁'))
+  expect(canvasEditor.markHistoryStoppingPoint).toHaveBeenLastCalledWith('unlock PDF page')
+  expect(canvasEditor.toggleLock).toHaveBeenCalledTimes(2)
+  expect(canvasEditor.run).toHaveBeenCalledWith(expect.any(Function), { ignoreShapeLock: true })
+  expect(canvasEditor.updateShape).toHaveBeenCalledWith({ id, type: EDGELESS_PDF_PAGE_SHAPE_TYPE, isLocked: false })
+  expect(byType(view(), HTMLContainer)?.props['data-locked']).toBeUndefined()
+  expect(byClass(view(), 'pdf-lock-badge')).toBeUndefined()
+  expect(feedback.toasts.addToast).toHaveBeenLastCalledWith({ title: '已解锁 PDF 页面（可自由拖动位置）', severity: 'info' })
+  const canvasStyles = readFileSync(new URL('../canvas/canvas-shapes.css', import.meta.url), 'utf8')
+  expect(canvasStyles).toMatch(/\.canvas-pdf-page \.pdf-page-bar,\s*\.canvas-pdf-page \.pdf-page-actions,\s*\.canvas-pdf-page \.pdf-page-actions \.canvas-card-action\s*\{\s*pointer-events: all !important;/)
+})
 
 function openPopover(editor: ReactNode, name: string) {
   const props = elements(editor).find(element => element.type === CapsulePopover && element.props.label === name)!

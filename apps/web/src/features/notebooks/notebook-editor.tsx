@@ -57,7 +57,7 @@ export function NotebookEditor({
   const [mobileDialog, setMobileDialog] = useState<'menu' | 'history' | null>(null)
   const overflowTrigger = useRef<HTMLButtonElement>(null)
   const [transferTarget, setTransferTarget] = useState<HTMLDivElement | null>(null)
-  const [pdfTarget, setPdfTarget] = useState<HTMLDivElement | null>(null)
+  const [fileInsertTarget, setFileInsertTarget] = useState<HTMLDivElement | null>(null)
   const [commandTarget, setCommandTarget] = useState<HTMLDivElement | null>(null)
   const [zoomTarget, setZoomTarget] = useState<HTMLDivElement | null>(null)
   const [pagesTarget, setPagesTarget] = useState<HTMLDivElement | null>(null)
@@ -160,7 +160,7 @@ export function NotebookEditor({
     savePanelCollapsed('top-capsule', next)
   }
 
-  const collapsedCapsule = Boolean(available && capsuleCollapsed)
+  const collapsedCapsule = Boolean(!mobile && available && capsuleCollapsed)
   const capsuleContents = collapsedCapsule ? <>
     <div className="capsule-group capsule-document" role="group" aria-label="笔记本导航">
       <CapsuleButton label="返回笔记本列表" onClick={onBack}><ArrowLeft size={17} aria-hidden="true" /></CapsuleButton>
@@ -194,7 +194,7 @@ export function NotebookEditor({
     </div>
     {showCommands && <div className="capsule-group" role="group" aria-label="插入与中转">
       <div className="capsule-command-host capsule-history-host" ref={setHistoryTarget} />
-      <div className="capsule-command-host" ref={setPdfTarget} />
+      <div className="capsule-command-host canvas-file-insert-host" ref={setFileInsertTarget} />
       <div className="capsule-command-host canvas-command-bar" ref={setCommandTarget} />
       <div className="capsule-command-host" ref={setTransferTarget} />
       <div className="capsule-command-host capsule-actions-host" ref={setActionsTarget} />
@@ -267,6 +267,7 @@ export function NotebookEditor({
           : <div className="editor-capsule" role="group" aria-label="笔记本工具">{capsuleContents}</div>}
       </header>}
       {mobile && showCommands && <div className="mobile-editor-strip" role="group" aria-label="画布编辑工具">
+        <div className="canvas-file-insert-host" ref={setFileInsertTarget} />
         <div ref={setCommandTarget} />
         <div ref={setTransferTarget} />
       </div>}
@@ -332,7 +333,7 @@ export function NotebookEditor({
             <NotebookCanvas notebookId={id} title={notebook.title} readOnly={readOnly} showBottomLeftSync={!sidebarOpen}
               transferTarget={showCommands && !collapsedCapsule ? transferTarget : null}
               commandTarget={showCommands && !collapsedCapsule ? commandTarget : null}
-              pdfTarget={showCommands && !collapsedCapsule ? (mobile ? commandTarget : pdfTarget) : null}
+              pdfTarget={showCommands && !collapsedCapsule ? fileInsertTarget : null}
               mobile={mobile} zoomTarget={mobile || collapsedCapsule ? null : zoomTarget}
               pagesTarget={mobile ? null : pagesTarget}
               historyTarget={!mobile && showCommands && !collapsedCapsule ? historyTarget : null}

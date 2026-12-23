@@ -8,7 +8,7 @@ export function CanvasCommandButton({ mobile, label, mobileLabel, icon, mobileIc
   icon: ReactNode
   mobileIcon?: ReactNode
 }) {
-  if (mobile) return <button {...props} type="button" className="button">{mobileIcon ?? icon}{mobileLabel}</button>
+  if (mobile) return <button {...props} type="button" className="button" title={props.title ?? label}>{mobileIcon ?? icon}{mobileLabel}</button>
   return <CapsuleButton {...props} label={label}>{icon}</CapsuleButton>
 }
 

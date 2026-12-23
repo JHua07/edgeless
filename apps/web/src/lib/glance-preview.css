@@ -79,9 +79,20 @@
 }
 .glance-badge[data-tone=pdf] { background: #FDECEB; color: #C53030; }
 .glance-badge[data-tone=word] { background: #E9F2FF; color: #1D5EC4; }
+.glance-badge[data-tone=excel], .glance-badge[data-tone=csv] { background: #DCF5E5; color: #16643C; }
+.glance-badge[data-tone=ppt] { background: #FFE7DA; color: #A83E19; }
+.glance-badge[data-tone=json] { background: #FFF1CA; color: #825513; }
 .glance-badge[data-tone=md] { background: #EEF2FF; color: #4338CA; }
 .glance-badge[data-tone=text] { background: #ECEFE9; color: #2F5D46; }
 .glance-badge[data-tone=media] { background: var(--accent-soft); color: var(--accent-hover); }
+:root[data-color-scheme=dark] .glance-badge[data-tone=pdf] { background: rgba(239, 68, 68, 0.2); color: #FCA5A5; }
+:root[data-color-scheme=dark] .glance-badge[data-tone=word] { background: rgba(59, 130, 246, 0.2); color: #93C5FD; }
+:root[data-color-scheme=dark] .glance-badge[data-tone=excel],
+:root[data-color-scheme=dark] .glance-badge[data-tone=csv] { background: rgba(16, 185, 129, 0.2); color: #6EE7B7; }
+:root[data-color-scheme=dark] .glance-badge[data-tone=ppt] { background: rgba(249, 115, 22, 0.2); color: #FDBA74; }
+:root[data-color-scheme=dark] .glance-badge[data-tone=json] { background: rgba(245, 158, 11, 0.2); color: #FCD34D; }
+:root[data-color-scheme=dark] .glance-badge[data-tone=md] { background: rgba(99, 102, 241, 0.24); color: #A5B4FC; }
+:root[data-color-scheme=dark] .glance-badge[data-tone=text] { background: rgba(148, 163, 184, 0.2); color: #CBD5E1; }
 
 .glance-title {
   flex: 1;
@@ -176,9 +187,8 @@
 .glance-body {
   position: relative;
   min-height: 0;
-  overflow: auto;
-  padding: 22px;
-  background: #ECEBE5;
+  overflow: hidden;
+  background: var(--bg-subtle);
 }
 .glance-nav-btn {
   position: absolute;
@@ -274,7 +284,136 @@
   font-size: .9rem;
 }
 
+.document-viewer {
+  --document-gap: 22px;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: start;
+  white-space: normal;
+  user-select: text;
+}
+.document-viewer[data-compact] { --document-gap: 8px; font-size: 13px; }
+.document-viewer[data-compact] .glance-paper-sheet { padding: 14px; }
+.document-viewer .glance-status { min-height: 0; flex: 1; padding: 1em; text-align: center; }
+.document-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--document-gap);
+}
+.document-controls {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 8px;
+  padding: 6px 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.document-controls button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 4px 8px;
+  color: var(--ink);
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.document-controls button:disabled { opacity: .4; cursor: default; }
+.document-controls button:hover:not(:disabled) { background: var(--bg-subtle); }
+.document-controls button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); font-weight: 650; }
+.document-controls input {
+  width: 5ch;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  font: inherit;
+  text-align: center;
+  color: var(--ink);
+}
+.document-paused {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  font-size: 11px;
+}
+.document-notice {
+  margin: 0;
+  padding: 5px 12px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  background: var(--bg-subtle);
+}
+.document-text-actions { justify-content: flex-end; }
+.document-sheets { justify-content: flex-start; flex-wrap: nowrap; overflow-x: auto; }
+.document-grid { padding: 0; overflow: auto; background: var(--surface); }
+.document-table {
+  width: 100%;
+  border-spacing: 0;
+  border-collapse: separate;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.document-table :is(th, td) {
+  min-width: 6ch;
+  max-width: 36ch;
+  border-inline-end: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: 6px 10px;
+  text-align: start;
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.document-table th { position: sticky; top: 0; background: var(--bg-subtle); font-weight: 650; }
+.document-table tbody tr:hover { background: var(--accent-soft); }
+.glance-paper-sheet.document-slide { min-height: auto; aspect-ratio: 16/9; overflow-wrap: anywhere; }
+.document-slide h2 { margin: 0 0 .8em; font-size: clamp(18px, 4cqi, 30px); font-weight: 700; }
+.document-slide ul { margin: 0 0 1em; padding-left: 1.4em; list-style: disc; line-height: 1.8; }
+.document-slide .document-grid { margin-block: 12px; }
+.document-images { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+.document-images img { max-width: 100%; max-height: 45cqi; object-fit: contain; }
+.document-viewer .hljs-attr { color: #2754a2; }
+.document-viewer .hljs-string { color: #17643c; }
+.document-viewer :is(.hljs-number, .hljs-literal) { color: #994009; }
+:root[data-color-scheme=dark] .document-viewer .hljs-attr { color: #99c0ff; }
+:root[data-color-scheme=dark] .document-viewer .hljs-string { color: #88dba7; }
+:root[data-color-scheme=dark] .document-viewer :is(.hljs-number, .hljs-literal) { color: #ffb887; }
+@container (width < 420px) {
+  .document-controls button span { display: none; }
+  .document-controls { padding: 4px; gap: 3px; }
+  .document-controls button { padding-inline: 5px; }
+}
+
+.document-pdf-scroll { container-type: size; padding: 12px; }
 .glance-pdf-pages {
+  position: relative;
+  flex: none;
+  margin-inline: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -285,10 +424,16 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  min-height: 240px;
+  width: 100%;
+  flex: none;
 }
+/* Let the final landscape page reach the top even in a tall viewport. */
+.glance-pdf-page:last-child { min-height: 100cqh; }
+.document-pdf-surface { width: 100%; aspect-ratio: 1/1.414; border-radius: 6px; background: var(--surface); }
 .glance-pdf-page canvas {
   display: block;
+  width: 100%;
+  height: 100%;
   border-radius: 6px;
   background: #fff;
   box-shadow: 0 6px 20px rgba(38, 37, 30, 0.14);
@@ -297,7 +442,7 @@
   margin-top: 6px;
   padding: 1px 8px;
   border-radius: 999px;
-  background: rgba(38, 37, 30, 0.08);
+  background: var(--line);
   color: var(--ink-secondary);
   font-size: .72rem;
   font-variant-numeric: tabular-nums;
@@ -310,7 +455,7 @@
   padding: clamp(22px, 4vw, 44px);
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: #fff;
+  background: var(--surface);
   color: var(--ink);
   box-shadow: 0 6px 22px rgba(38, 37, 30, 0.09);
 }
@@ -336,15 +481,6 @@
 .glance-docx-content pre { padding: 12px; border-radius: 8px; background: var(--bg-subtle); overflow: auto; font: .84rem/1.55 var(--font-mono); }
 .glance-docx-content a { color: var(--accent); }
 
-.glance-text-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-bottom: 14px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--line-soft);
-}
 .glance-code-content {
   margin: 0;
   white-space: pre-wrap;
@@ -400,7 +536,12 @@
     padding: calc(10px + var(--safe-top, 0px)) calc(10px + var(--safe-right, 0px)) 10px calc(12px + var(--safe-left, 0px));
     gap: 6px;
   }
-  .glance-body { padding: 12px; }
+  .document-viewer { --document-gap: 12px; }
+  .glance-pdf-controls:not(.glance-image-controls) .glance-meta { display: none; }
+  .glance-window:not([data-has-footer=true]) .glance-body { padding-bottom: var(--safe-bottom, 0px); }
+  .glance-body:not([data-kind=image], [data-kind=audio], [data-kind=video]) {
+    padding-inline: var(--safe-left, 0px) var(--safe-right, 0px);
+  }
   .glance-body[data-kind=image],
   .glance-body[data-kind=video],
   .glance-body[data-kind=audio] { padding: 8px; }

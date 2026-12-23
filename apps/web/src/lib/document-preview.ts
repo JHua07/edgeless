@@ -1,39 +1,60 @@
 import { api } from '../api'
+import type { CsvPreviewData, JsonPreviewData, PptxPreviewData, XlsxPreviewData } from './office-preview'
 
-export type DocumentKind = 'pdf' | 'docx' | 'doc' | 'markdown' | 'text' | 'image' | 'audio' | 'video' | 'other'
+export type DocumentKind = 'pdf' | 'docx' | 'doc' | 'xlsx' | 'xls' | 'pptx' | 'ppt' | 'csv' | 'json'
+  | 'markdown' | 'text' | 'image' | 'audio' | 'video' | 'other'
 
-const textExtensions = /\.(txt|json|csv|ya?ml|xml|log|ini|conf|env|ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|c|cpp|h|hpp|css|scss|html|sql|sh)$/i
+const textExtensions = /\.(txt|ya?ml|xml|log|ini|conf|env|ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|c|cpp|h|hpp|css|scss|html|sql|sh)$/i
+const mimeKinds = new Map<string, DocumentKind>([
+  ['application/pdf', 'pdf'],
+  ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'docx'],
+  ['application/msword', 'doc'],
+  ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx'],
+  ['application/vnd.ms-excel', 'xls'],
+  ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'pptx'],
+  ['application/vnd.ms-powerpoint', 'ppt'],
+  ['text/csv', 'csv'], ['application/csv', 'csv'], ['text/tab-separated-values', 'csv'],
+  ['application/json', 'json'], ['text/json', 'json'],
+  ['text/markdown', 'markdown'], ['text/x-markdown', 'markdown'],
+])
 
 export function classifyDocument(fileName: string, mime: string): DocumentKind {
   const normalizedMime = mime.split(';')[0]?.trim().toLowerCase() ?? ''
   const lowerName = fileName.toLowerCase()
-  if (normalizedMime === 'application/pdf' || lowerName.endsWith('.pdf')) return 'pdf'
-  if (
-    normalizedMime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-    || lowerName.endsWith('.docx')
-  ) return 'docx'
-  if (normalizedMime === 'application/msword' || lowerName.endsWith('.doc')) return 'doc'
-  if (normalizedMime === 'text/markdown' || /\.(md|markdown|mdx)$/.test(lowerName)) return 'markdown'
+  // Windows often reports CSV files as application/vnd.ms-excel.
+  const ext = lowerName.match(/\.(pdf|docx?|xlsx?|pptx?|csv|json)$/)?.[1]
+  if (ext) return ext as DocumentKind
+  if (lowerName.endsWith('.tsv')) return 'csv'
+  if (/\.(md|markdown|mdx)$/.test(lowerName)) return 'markdown'
+  const known = mimeKinds.get(normalizedMime)
+  if (known) return known
+  if (normalizedMime.endsWith('+json')) return 'json'
   if (normalizedMime.startsWith('image/')) return 'image'
   if (normalizedMime.startsWith('audio/')) return 'audio'
   if (normalizedMime.startsWith('video/')) return 'video'
-  if (normalizedMime.startsWith('text/') || normalizedMime === 'application/json' || textExtensions.test(lowerName)) return 'text'
+  if (normalizedMime.startsWith('text/') || textExtensions.test(lowerName)) return 'text'
   return 'other'
 }
 
 export function isDocumentCardKind(kind: DocumentKind): boolean {
-  return kind === 'pdf' || kind === 'docx' || kind === 'doc' || kind === 'markdown' || kind === 'text'
+  return kind !== 'other' && kind !== 'image' && kind !== 'video' && kind !== 'audio'
 }
 
 export function isGlancePreviewable(kind: DocumentKind): boolean {
   return kind !== 'other'
 }
 
-export function documentBadge(kind: DocumentKind): { label: string, tone: 'pdf' | 'word' | 'md' | 'text' | 'media' | 'file' } {
+export function documentBadge(kind: DocumentKind): { label: string, tone: 'pdf' | 'word' | 'excel' | 'ppt' | 'md' | 'json' | 'csv' | 'text' | 'media' | 'file' } {
   switch (kind) {
     case 'pdf': return { label: 'PDF', tone: 'pdf' }
     case 'docx': return { label: 'DOCX', tone: 'word' }
     case 'doc': return { label: 'DOC', tone: 'word' }
+    case 'xlsx': return { label: 'XLSX', tone: 'excel' }
+    case 'xls': return { label: 'XLS', tone: 'excel' }
+    case 'pptx': return { label: 'PPTX', tone: 'ppt' }
+    case 'ppt': return { label: 'PPT', tone: 'ppt' }
+    case 'csv': return { label: 'CSV', tone: 'csv' }
+    case 'json': return { label: 'JSON', tone: 'json' }
     case 'markdown': return { label: 'MD', tone: 'md' }
     case 'text': return { label: 'TXT', tone: 'text' }
     case 'image': return { label: '图片', tone: 'media' }
@@ -50,18 +71,26 @@ export type TextPreviewData = { text: string, excerpt: string, truncated: boolea
 const pdfThumbCache = new Map<string, Promise<PdfThumbData>>()
 const docxCache = new Map<string, Promise<DocxPreviewData>>()
 const textCache = new Map<string, Promise<TextPreviewData>>()
+const xlsxCache = new Map<string, Promise<XlsxPreviewData>>()
+const pptxCache = new Map<string, Promise<PptxPreviewData>>()
+const csvCache = new Map<string, Promise<CsvPreviewData>>()
+const jsonCache = new Map<string, Promise<JsonPreviewData>>()
 const maxCacheEntries = 64
 
 export function clearDocumentPreviewCache() {
   pdfThumbCache.clear()
   docxCache.clear()
   textCache.clear()
+  xlsxCache.clear()
+  pptxCache.clear()
+  csvCache.clear()
+  jsonCache.clear()
 }
 
-function remember<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> {
+function remember<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>, limit = maxCacheEntries): Promise<T> {
   const cached = cache.get(key)
   if (cached) return cached
-  if (cache.size >= maxCacheEntries) {
+  if (cache.size >= limit) {
     const oldest = cache.keys().next().value
     if (oldest !== undefined) cache.delete(oldest)
   }
@@ -253,4 +282,38 @@ export function loadTextPreview(assetId: string): Promise<TextPreviewData> {
     }
     return { text, excerpt: makeExcerpt(text), truncated }
   })
+}
+
+async function loadOfficeBytes(assetId: string) {
+  const response = await fetch(api.assetContentUrl(assetId, 'raw'), { credentials: 'include' })
+  if (!response.ok) throw new Error('无法读取 Office 文档')
+  return new Uint8Array(await response.arrayBuffer())
+}
+
+export function loadXlsxPreview(assetId: string) {
+  return remember(xlsxCache, assetId, async () => {
+    const { parseXlsxPreview } = await import('./office-preview')
+    return parseXlsxPreview(await loadOfficeBytes(assetId))
+  }, 6)
+}
+
+export function loadPptxPreview(assetId: string) {
+  return remember(pptxCache, assetId, async () => {
+    const { parsePptxPreview } = await import('./office-preview')
+    return parsePptxPreview(await loadOfficeBytes(assetId))
+  }, 6)
+}
+
+export function loadCsvPreview(assetId: string) {
+  return remember(csvCache, assetId, async () => {
+    const [mod, { text, truncated }] = await Promise.all([import('./office-preview'), loadTextPreview(assetId)])
+    return mod.parseCsvPreview(text, truncated)
+  }, 12)
+}
+
+export function loadJsonPreview(assetId: string) {
+  return remember(jsonCache, assetId, async () => {
+    const [mod, { text, truncated }] = await Promise.all([import('./office-preview'), loadTextPreview(assetId)])
+    return mod.parseJsonPreview(text, truncated)
+  }, 12)
 }

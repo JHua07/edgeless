@@ -1,13 +1,10 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { Check, ChevronLeft, ChevronRight, Copy, Download, FileText, Maximize2, Minimize2, Minus, Plus, X } from 'lucide-react'
-import type { PDFDocumentProxy } from 'pdfjs-dist'
+import { ChevronLeft, ChevronRight, Download, Maximize2, Minimize2, Minus, Plus, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api } from '../api'
-import {
-  classifyDocument, documentBadge, loadDocxPreview, loadPdfJs, loadTextPreview,
-} from './document-preview'
-import type { DocumentKind } from './document-preview'
+import { classifyDocument, documentBadge } from './document-preview'
+import { DocumentContentViewer } from './document-viewers'
 import { formatBytes } from './files'
 import './glance-preview.css'
 
@@ -136,9 +133,11 @@ export function GlancePreview({ id, name, mime, size, indexLabel, onPrev, onNext
                   <ChevronLeft size={20} aria-hidden="true" />
                 </button>
               )}
-              <GlanceBody key={id} id={id} name={name} kind={kind} previewUrl={previewUrl} rawUrl={rawUrl}
-                pdfZoom={pdfZoom} imageZoom={imageZoom} onImageZoomChange={setImageZoom}
-                onSwipePrev={onPrev} onSwipeNext={onNext} onPdfLoaded={setPdfPageCount} />
+              {kind === 'image'
+                ? <GlanceImageViewer key={id} src={previewUrl} name={name} zoom={imageZoom} onZoomChange={setImageZoom}
+                  onSwipePrev={onPrev} onSwipeNext={onNext} />
+                : <DocumentContentViewer key={id} id={id} name={name} mime={mime} size={size}
+                  pdfZoom={pdfZoom} onPdfLoaded={setPdfPageCount} />}
               {onNext && (
                 <button type="button" className="glance-nav-btn" data-dir="next" aria-label="下一张" title="下一张 (→)" onClick={onNext}>
                   <ChevronRight size={20} aria-hidden="true" />
@@ -168,41 +167,6 @@ export function GlancePreview({ id, name, mime, size, indexLabel, onPrev, onNext
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
-  )
-}
-
-function GlanceBody({ id, name, kind, previewUrl, rawUrl, pdfZoom, imageZoom, onImageZoomChange, onSwipePrev, onSwipeNext, onPdfLoaded }: {
-  id: string
-  name: string
-  kind: DocumentKind
-  previewUrl: string
-  rawUrl: string
-  pdfZoom: number
-  imageZoom: number
-  onImageZoomChange: (next: number) => void
-  onSwipePrev?: () => void
-  onSwipeNext?: () => void
-  onPdfLoaded: (count: number) => void
-}) {
-  if (kind === 'image') return <GlanceImageViewer src={previewUrl} name={name} zoom={imageZoom} onZoomChange={onImageZoomChange} onSwipePrev={onSwipePrev} onSwipeNext={onSwipeNext} />
-  if (kind === 'video') return <div className="glance-media-stage"><video src={previewUrl} controls aria-label={name} /></div>
-  if (kind === 'audio') return <div className="glance-media-stage"><audio src={previewUrl} controls aria-label={name} /></div>
-  if (kind === 'pdf') return <GlancePdfViewer assetId={id} zoom={pdfZoom} onLoaded={onPdfLoaded} />
-  if (kind === 'docx') return <GlanceDocxViewer assetId={id} />
-  if (kind === 'markdown' || kind === 'text') return <GlanceTextViewer assetId={id} isMarkdown={kind === 'markdown'} />
-  return (
-    <div className="glance-paper-sheet glance-fallback-sheet">
-      <div className="glance-fallback-icon"><FileText size={32} aria-hidden="true" /></div>
-      <h3>{name}</h3>
-      <p className="muted">
-        {kind === 'doc'
-          ? '旧版二进制 .doc 格式暂不支持浏览器内直接排版预览，请下载后使用 Word / WPS 打开（.docx 文档支持完整小窗阅读）。'
-          : '此文件类型暂不支持在线预览，请下载原文件查看。'}
-      </p>
-      <a className="button primary" href={rawUrl} download={name}>
-        <Download size={15} aria-hidden="true" />下载原文件
-      </a>
-    </div>
   )
 }
 
@@ -339,199 +303,4 @@ function GlanceImageViewer({ src, name, zoom, onZoomChange, onSwipePrev, onSwipe
 
 function clampImageZoom(value: number) {
   return Math.max(0.5, Math.min(4, Number(value.toFixed(2))))
-}
-
-function GlancePdfViewer({ assetId, zoom, onLoaded }: {
-  assetId: string
-  zoom: number
-  onLoaded: (pageCount: number) => void
-}) {
-  const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    let destroy: (() => Promise<void>) | undefined
-    setPdf(null)
-    setError(null)
-    void (async () => {
-      try {
-        const response = await fetch(api.assetContentUrl(assetId, 'raw'), {
-          credentials: 'include', signal: controller.signal,
-        })
-        if (!response.ok) throw new Error('无法加载 PDF 文件')
-        const data = await response.arrayBuffer()
-        controller.signal.throwIfAborted()
-        const { pdfjs, documentOptions } = await loadPdfJs()
-        const task = pdfjs.getDocument({ data, ...documentOptions })
-        destroy = () => task.destroy()
-        const loaded = await task.promise
-        if (controller.signal.aborted) {
-          await task.destroy().catch(() => {})
-          return
-        }
-        setPdf(loaded)
-        onLoaded(loaded.numPages)
-      } catch (err) {
-        if (!controller.signal.aborted) {
-          setError(err instanceof Error && err.name === 'PasswordException'
-            ? '此 PDF 受密码保护，暂无法在线预览，请下载查看。'
-            : 'PDF 预览加载失败，请下载原文件查看。')
-        }
-      }
-    })()
-    return () => {
-      controller.abort()
-      void destroy?.().catch(() => {})
-    }
-  }, [assetId, onLoaded])
-
-  if (error) return <div className="glance-status error" role="alert">{error}</div>
-  if (!pdf) return <div className="glance-status muted" role="status">正在渲染 PDF 文档…</div>
-
-  return (
-    <div className="glance-pdf-pages">
-      {Array.from({ length: pdf.numPages }, (_, index) => (
-        <GlancePdfPage key={index + 1} pdf={pdf} pageNumber={index + 1} zoom={zoom} />
-      ))}
-    </div>
-  )
-}
-
-function GlancePdfPage({ pdf, pageNumber, zoom }: { pdf: PDFDocumentProxy, pageNumber: number, zoom: number }) {
-  const hostRef = useRef<HTMLDivElement>(null)
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const [visible, setVisible] = useState(pageNumber <= 3)
-  const [failed, setFailed] = useState(false)
-
-  useEffect(() => {
-    if (visible) return
-    const node = hostRef.current
-    if (!node || typeof IntersectionObserver === 'undefined') {
-      setVisible(true)
-      return
-    }
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) {
-        setVisible(true)
-        observer.disconnect()
-      }
-    }, { rootMargin: '400px 0px' })
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [visible])
-
-  useEffect(() => {
-    if (!visible) return
-    setFailed(false)
-    let cancelled = false
-    let renderTask: { cancel: () => void, promise: Promise<void> } | null = null
-    void pdf.getPage(pageNumber).then(async page => {
-      if (cancelled) {
-        page.cleanup()
-        return
-      }
-      const canvas = canvasRef.current
-      if (!canvas) return
-      const base = page.getViewport({ scale: 1 })
-      const cssWidth = Math.min(820, base.width * 1.15) * zoom
-      const scale = cssWidth / Math.max(1, base.width)
-      const dpr = Math.min(window.devicePixelRatio || 1, 2)
-      const viewport = page.getViewport({ scale: scale * dpr })
-      canvas.width = Math.max(1, Math.round(viewport.width))
-      canvas.height = Math.max(1, Math.round(viewport.height))
-      canvas.style.width = `${Math.round(cssWidth)}px`
-      canvas.style.height = `${Math.round((base.height / base.width) * cssWidth)}px`
-      try {
-        renderTask = page.render({ canvas, viewport, background: '#ffffff' })
-        await renderTask.promise
-      } finally {
-        page.cleanup()
-      }
-    }).catch(() => {
-      if (!cancelled) setFailed(true)
-    })
-    return () => {
-      cancelled = true
-      renderTask?.cancel()
-    }
-  }, [pdf, pageNumber, zoom, visible])
-
-  return (
-    <div className="glance-pdf-page" ref={hostRef}>
-      <canvas ref={canvasRef} hidden={failed} aria-label={`第 ${pageNumber} 页`} />
-      {failed && <p className="glance-status error" role="alert">第 {pageNumber} 页无法预览。</p>}
-      <span className="glance-pdf-page-num">{pageNumber}</span>
-    </div>
-  )
-}
-
-function GlanceDocxViewer({ assetId }: { assetId: string }) {
-  const [html, setHtml] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    setHtml(null)
-    setError(null)
-    void loadDocxPreview(assetId).then(result => {
-      if (!cancelled) setHtml(result.html)
-    }).catch(() => {
-      if (!cancelled) setError('Word 文档解析失败，请下载原文件查看。')
-    })
-    return () => { cancelled = true }
-  }, [assetId])
-
-  if (error) return <div className="glance-status error" role="alert">{error}</div>
-  if (html === null) return <div className="glance-status muted" role="status">正在解析 Word 文档…</div>
-  if (!html.trim()) return <div className="glance-paper-sheet"><p className="muted">此 Word 文档暂无可展示文本内容。</p></div>
-
-  return <article className="glance-paper-sheet glance-docx-content" dangerouslySetInnerHTML={{ __html: html }} />
-}
-
-function GlanceTextViewer({ assetId, isMarkdown }: { assetId: string, isMarkdown: boolean }) {
-  const [data, setData] = useState<{ text: string, truncated: boolean, renderedHtml?: string } | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
-
-  useEffect(() => {
-    let cancelled = false
-    setData(null)
-    setError(null)
-    void loadTextPreview(assetId).then(async loaded => {
-      if (cancelled) return
-      let renderedHtml: string | undefined
-      if (isMarkdown) {
-        const { renderMarkdown } = await import('../features/canvas/shapes/markdown/markdown-render')
-        if (!cancelled) renderedHtml = renderMarkdown(loaded.text)
-      }
-      if (!cancelled) setData({ text: loaded.text, truncated: loaded.truncated, renderedHtml })
-    }).catch(() => {
-      if (!cancelled) setError('文本内容读取失败，请下载原文件查看。')
-    })
-    return () => { cancelled = true }
-  }, [assetId, isMarkdown])
-
-  if (error) return <div className="glance-status error" role="alert">{error}</div>
-  if (!data) return <div className="glance-status muted" role="status">正在加载文档内容…</div>
-
-  return (
-    <div className="glance-paper-sheet">
-      <div className="glance-text-toolbar">
-        {data.truncated && <span className="muted">文件较大，已截取前 512 KiB 预览</span>}
-        <button type="button" className="button" onClick={() => {
-          void navigator.clipboard?.writeText(data.text).then(() => {
-            setCopied(true)
-            window.setTimeout(() => setCopied(false), 1800)
-          }).catch(() => {})
-        }}>
-          {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-          {copied ? '已复制' : data.truncated ? '复制预览内容' : '复制全文'}
-        </button>
-      </div>
-      {data.renderedHtml
-        ? <article className="glance-docx-content" dangerouslySetInnerHTML={{ __html: data.renderedHtml }} />
-        : <pre className="glance-code-content"><code>{data.text}</code></pre>}
-    </div>
-  )
 }

@@ -1,7 +1,7 @@
 import type { TLAsset, TLAssetContext } from 'tldraw'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../../api'
-import { createEdgelessAssetStore, maxAssetSize } from './asset-store'
+import { createEdgelessAssetStore, findOrUploadAsset, maxAssetSize } from './asset-store'
 
 const record = {
   id: 'stored-image', sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
@@ -68,4 +68,39 @@ it('优先使用元数据中的资产标识，兼容旧资产的 src', () => {
   expect(store.resolve?.({ ...asset, meta: expected.meta }, { ...context, shouldResolveToOriginal: true }))
     .toBe('/api/assets/stored-image/content?variant=raw')
   expect(store.resolve?.(asset, context)).toBe(asset.props.src)
+})
+
+it('并发上传队列最多同时执行 2 个上传并支持排队期间取消', async () => {
+  vi.spyOn(api, 'assetByHash').mockResolvedValue(null)
+  let inFlight = 0
+  let peak = 0
+  const resolvers: Array<() => void> = []
+  vi.spyOn(api, 'uploadAsset').mockImplementation(async () => {
+    inFlight++
+    peak = Math.max(peak, inFlight)
+    await new Promise<void>(resolve => { resolvers.push(resolve) })
+    inFlight--
+    return { ...record, deduplicated: false }
+  })
+
+  const cancelled = new AbortController()
+  const p1 = findOrUploadAsset(new File(['1'], 'a.txt'))
+  const p2 = findOrUploadAsset(new File(['2'], 'b.txt'))
+  const p3 = findOrUploadAsset(new File(['3'], 'c.txt'), cancelled.signal)
+  const p4 = findOrUploadAsset(new File(['4'], 'd.txt'))
+
+  await vi.waitFor(() => expect(resolvers).toHaveLength(2))
+  expect(peak).toBe(2)
+
+  cancelled.abort(new DOMException('aborted', 'AbortError'))
+  await expect(p3).rejects.toThrow()
+
+  resolvers.shift()!()
+  await vi.waitFor(() => expect(resolvers).toHaveLength(2))
+  expect(peak).toBe(2)
+
+  resolvers.shift()!()
+  resolvers.shift()!()
+  await Promise.all([p1, p2, p4])
+  expect(peak).toBe(2)
 })

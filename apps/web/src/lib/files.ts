@@ -1,4 +1,5 @@
-import { AudioLines, File, FileImage, FileText, Film } from 'lucide-react'
+import { File, FileAudio, FileCode2, FileImage, FileJson, FileSpreadsheet, FileText, FileVideo, Presentation } from 'lucide-react'
+import { classifyDocument } from './document-preview'
 
 export const maxAssetSize = 20 * 1024 * 1024
 
@@ -9,12 +10,19 @@ export function formatBytes(bytes: number) {
   return `${(bytes / 1024 ** (index + 1)).toLocaleString('zh-CN', { maximumFractionDigits: 1 })} ${units[index]}`
 }
 
-export function fileIcon(mime: string) {
-  if (mime.startsWith('image/')) return FileImage
-  if (mime.startsWith('audio/')) return AudioLines
-  if (mime.startsWith('video/')) return Film
-  if (mime.startsWith('text/') || mime === 'application/pdf') return FileText
-  return File
+export function fileIcon(mime: string, fileName = '') {
+  switch (classifyDocument(fileName, mime)) {
+    case 'image': return FileImage
+    case 'audio': return FileAudio
+    case 'video': return FileVideo
+    case 'xlsx': case 'xls': case 'csv': return FileSpreadsheet
+    case 'pptx': case 'ppt': return Presentation
+    case 'json': return FileJson
+    case 'markdown': return FileCode2
+    case 'text': return /\.(txt|log)$/i.test(fileName) || !fileName ? FileText : FileCode2
+    case 'pdf': case 'docx': case 'doc': return FileText
+    default: return File
+  }
 }
 
 export function assetMarkdown(name: string, url: string, image = true) {

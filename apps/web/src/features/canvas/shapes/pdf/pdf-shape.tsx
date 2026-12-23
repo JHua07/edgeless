@@ -1,5 +1,6 @@
 import { EDGELESS_PDF_PAGE_SHAPE_TYPE } from '@edgeless/shared'
 import type { EdgelessPdfPageShapeProps } from '@edgeless/shared'
+import { Lock, Unlock } from 'lucide-react'
 import { useState } from 'react'
 import { BaseBoxShapeUtil, FileHelpers, HTMLContainer, T, useEditor, useToasts, useValue } from 'tldraw'
 import type { TLShape } from 'tldraw'
@@ -68,9 +69,30 @@ function PdfPageCard({ shape }: { shape: PdfPageShape }) {
   const editor = useEditor()
   const readonly = useValue('PDF readonly', () => editor.getIsReadonly(), [editor])
   const { addToast } = useToasts()
+  const locked = useValue(
+    'PDF page locked',
+    () => Boolean(editor.getShape(shape.id)?.isLocked ?? shape.isLocked),
+    [editor, shape.id, shape.isLocked],
+  )
   const [exporting, setExporting] = useState(false)
   const { w, h, pageAssetId, pdfAssetId, pageNumber, pageCount, fileName } = shape.props
   const title = `${fileName} · 第 ${pageNumber} / ${pageCount} 页`
+  const LockIcon = locked ? Unlock : Lock
+
+  function togglePageLock() {
+    if (editor.getIsReadonly()) return
+    const nextLocked = !Boolean(editor.getShape(shape.id)?.isLocked ?? shape.isLocked)
+    editor.markHistoryStoppingPoint(nextLocked ? 'lock PDF page' : 'unlock PDF page')
+    editor.toggleLock([shape.id])
+    if (editor.getShape(shape.id)?.isLocked !== nextLocked) {
+      editor.run(() => editor.updateShape({ id: shape.id, type: EDGELESS_PDF_PAGE_SHAPE_TYPE, isLocked: nextLocked }), {
+        ignoreShapeLock: true,
+      })
+    }
+    if (editor.getShape(shape.id)?.isLocked === nextLocked) {
+      addToast({ title: nextLocked ? '已锁定 PDF 页面（可直接在上方批注）' : '已解锁 PDF 页面（可自由拖动位置）', severity: 'info' })
+    }
+  }
 
   async function downloadAnnotations() {
     setExporting(true)
@@ -85,18 +107,16 @@ function PdfPageCard({ shape }: { shape: PdfPageShape }) {
     }
   }
 
-  return <HTMLContainer className="canvas-pdf-page" style={{ width: w, height: h }}>
+  return <HTMLContainer className="canvas-pdf-page" data-locked={locked ? 'true' : undefined} style={{ width: w, height: h }}>
     <img src={api.assetContentUrl(pageAssetId, 'preview')} alt={title} draggable={false} />
     <header className="pdf-page-bar">
       <strong title={title}>{title}</strong>
+      {locked && <span className="pdf-lock-badge"><Lock size={12} aria-hidden="true" />已锁定</span>}
       <div className="pdf-page-actions" onPointerDown={stopCanvasEvent} onDoubleClick={stopCanvasEvent}
         onKeyDown={stopCanvasEvent} onKeyUp={stopCanvasEvent}>
         <a className="canvas-card-action" href={api.assetContentUrl(pdfAssetId, 'raw')} download={fileName}>下载原 PDF</a>
-        <button type="button" className="canvas-card-action" disabled={readonly}
-          onClick={() => {
-            editor.markHistoryStoppingPoint('toggle PDF page lock')
-            editor.toggleLock([shape.id])
-          }}>{shape.isLocked ? '解锁' : '锁定'}</button>
+        <button type="button" className="canvas-card-action" disabled={readonly} aria-pressed={locked}
+          onClick={togglePageLock}><LockIcon size={12} aria-hidden="true" />{locked ? '解锁' : '锁定'}</button>
         <button type="button" className="canvas-card-action" disabled={exporting}
           onClick={() => void downloadAnnotations()}>{exporting ? '正在导出…' : '导出批注 PDF'}</button>
       </div>

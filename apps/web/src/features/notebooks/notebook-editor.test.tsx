@@ -4,6 +4,9 @@ import { Children, isValidElement } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Shell } from '../../shell'
+import { CanvasBottomLeftDock } from '../canvas/canvas-bottom-left-dock'
+import { FloatingCanvasPanel } from '../canvas/floating-canvas-panel'
+import { CanvasZoom } from '../canvas/canvas-navigation'
 import { CapsuleButton, CapsulePopover, CapsuleTooltip } from './editor-capsule'
 import { NotebookActions } from './notebook-actions'
 import { NotebookEditor } from './notebook-editor'
@@ -27,9 +30,21 @@ vi.mock('react', async importOriginal => ({
   useState: (value: unknown) => hooks.nextSlot!(() => typeof value === 'function' ? value() : value),
   useRef: (value: unknown) => hooks.nextSlot!(() => ({ current: value }))[0],
   useEffect: () => {},
+  useLayoutEffect: () => {},
   useId: () => 'test-popover',
   useCallback: (callback: unknown) => callback,
   useSyncExternalStore: (_: unknown, snapshot: () => unknown) => snapshot(),
+}))
+const zoomEditor = vi.hoisted(() => ({
+  getZoomLevel: vi.fn(() => 1.195), zoomIn: vi.fn(), zoomOut: vi.fn(), resetZoom: vi.fn(), zoomToFit: vi.fn(),
+}))
+vi.mock('tldraw', () => ({
+  useEditor: () => zoomEditor,
+  useValue: (_: string, getValue: () => unknown) => getValue(),
+}))
+vi.mock('react-dom', async importOriginal => ({
+  ...await importOriginal<typeof import('react-dom')>(),
+  createPortal: (element: ReactNode) => element,
 }))
 vi.mock('zustand', () => ({ create: () => (initialize: () => unknown) => () => initialize() }))
 vi.mock('@tanstack/react-query', () => ({
@@ -135,6 +150,10 @@ it('opens a mobile notebook in reading mode with one compact row and no editing 
   expect(byType(topbar, 'h1')?.props.children).toBe(notebook.title)
   expect(byType(topbar, 'input')).toBeUndefined()
   expect(byClass(tree, 'mobile-editor-strip')).toBeUndefined()
+  expect(byClass(tree, 'editor-capsule')).toBeUndefined()
+  expect(byType(tree, FloatingCanvasPanel)).toBeUndefined()
+  expect(byType(tree, CanvasBottomLeftDock)).toBeUndefined()
+  expect(canvas(tree).props.zoomTarget).toBeNull()
   expect(canvas(tree).props).toMatchObject({ readOnly: true, commandTarget: null, transferTarget: null })
   expect(styles).toMatch(/\.editor-topbar-mobile\s*\{[^}]*flex-wrap:\s*nowrap/)
 })
@@ -179,8 +198,14 @@ it('renders one desktop capsule with five groups, unique icon labels, and matchi
   expect(elements(bar).filter(({ props }) => props.className?.toString().startsWith('capsule-group'))
     .map(({ props }) => props['aria-label'])).toEqual(['笔记本导航', '插入与中转', '画布背景与模式', '导出与笔记本操作', '全局工作区'])
   expect(byClass(renderWorkspace(), 'workspace-search')).toBeUndefined()
-  expect(byClass(bar, 'capsule-sync')?.props).toMatchObject({ role: 'status', 'aria-label': '连接中…', tabIndex: 0 })
-  expect(elements(bar).find(({ type }) => type === CapsuleTooltip)?.props.label).toBe('连接中…')
+  expect(bar.type).toBe(FloatingCanvasPanel)
+  expect(bar.props.name).toBe('top-capsule')
+  expect(byClass(editor, 'editor-capsule-header')?.props['data-floating']).toBe(true)
+  expect(elements(bar).some(({ props }) => props.role === 'status')).toBe(false)
+  const zoomTarget = {}
+  const setZoomTarget = byClass(bar, 'capsule-zoom-host')!.props.ref as (target: unknown) => void
+  setZoomTarget(zoomTarget)
+  expect(canvas(renderEditor()).props.zoomTarget).toBe(zoomTarget)
   expect(byType(bar, 'h1')).toBeUndefined()
   expect(canvas(editor).props.readOnly).toBe(false)
   const actions = instance()(() => renderComponent(bar, NotebookActions) as ReactElement)
@@ -196,10 +221,52 @@ it('renders one desktop capsule with five groups, unique icon labels, and matchi
     const icon = button(anchor, label)
     expect(icon).toBeDefined()
     expect(Children.toArray(icon.props.children as ReactNode).every(child => typeof child !== 'string')).toBe(true)
-    const tooltip = CapsuleTooltip(anchor.props as Parameters<typeof CapsuleTooltip>[0])
+    const tooltip = instance()(() => CapsuleTooltip(anchor.props as Parameters<typeof CapsuleTooltip>[0]))
     expect(byClass(tooltip, 'capsule-tooltip')?.props).toMatchObject({ role: 'tooltip', children: label })
   }
   expect(styles).toMatch(/\.editor-capsule\s*\{[^}]*flex-wrap:\s*nowrap/)
+})
+
+it('shows live zoom and sends each capsule popover action to the canvas editor', () => {
+  const label = '缩放视图 (点击调整)'
+  const zoom = CanvasZoom({ target: {} as HTMLElement })
+  const { view, trigger } = openPopover(zoom, label)
+  expect(trigger().props.children).toBe('120%')
+  for (const [text, action] of [
+    ['放大 (+)', zoomEditor.zoomIn], ['缩小 (−)', zoomEditor.zoomOut],
+    ['重置 100%', zoomEditor.resetZoom], ['适配全部内容', zoomEditor.zoomToFit],
+  ] as const) {
+    if (!trigger().props['aria-expanded']) click(trigger())
+    click(button(view(), text))
+    expect(action).toHaveBeenCalledOnce()
+    expect(trigger().props['aria-expanded']).toBe(false)
+  }
+})
+
+it('shows sync in the bottom-left dock while connecting and persists the standalone minimap toggle', () => {
+  const storage = new Map<string, string>()
+  vi.stubGlobal('localStorage', { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) })
+  const render = instance()
+  const Minimap = () => null
+  const waiting = render(() => CanvasBottomLeftDock({ syncStatus: 'waiting' }))
+  const status = (tree: ReactNode) => elements(tree).find(({ props }) => props.role === 'status')
+  expect(status(waiting)?.props).toMatchObject({ title: '连接中…', children: '同步中…' })
+  expect(byType(waiting, 'button')).toBeUndefined()
+  const dock = () => render(() => CanvasBottomLeftDock({ syncStatus: 'synced', Minimap }))
+  expect(status(dock())?.props).toMatchObject({ 'aria-label': '已连接 · 实时同步', children: '已同步' })
+  expect(elements(dock()).filter(({ type }) => type === 'button')).toHaveLength(1)
+  expect(button(dock(), '显示鹰眼').props['aria-pressed']).toBe(false)
+  expect(byType(dock(), Minimap)).toBeUndefined()
+  click(button(dock(), '显示鹰眼'))
+  expect(byClass(dock(), 'canvas-minimap-card')?.props.id).toBe(button(dock(), '隐藏鹰眼').props['aria-controls'])
+  expect(byType(dock(), Minimap)).toBeDefined()
+  expect(storage.get('edgeless:canvas:minimap')).toBe('true')
+  const reopened = instance()(() => CanvasBottomLeftDock({ syncStatus: 'offline', Minimap }))
+  expect(status(reopened)?.props.children).toBe('已断开')
+  expect(button(reopened, '隐藏鹰眼').props['aria-pressed']).toBe(true)
+  click(button(dock(), '隐藏鹰眼'))
+  expect(byType(dock(), Minimap)).toBeUndefined()
+  expect(storage.get('edgeless:canvas:minimap')).toBe('false')
 })
 
 it('opens the live paper swatch picker and closes after choosing one of its four backgrounds', () => {
@@ -236,6 +303,7 @@ it('hides every insert and transfer host in reading mode and keeps export availa
   expect(canvas(reading).props).toMatchObject({ readOnly: true, commandTarget: null, pdfTarget: null, transferTarget: null })
   expect(byType(reading, 'h1')?.props.children).toBe(notebook.title)
   expect(byClass(reading, 'capsule-command-host')).toBeUndefined()
+  expect(byClass(reading, 'capsule-zoom-host')).toBeDefined()
   expect(elements(reading).find(({ type, props }) => type === CapsuleButton && props.label === '切换到编辑模式')?.props['aria-pressed']).toBe(true)
   expect(elements(reading).find(({ type, props }) => type === CapsulePopover && props.label === '画布背景：点阵')).toBeDefined()
 

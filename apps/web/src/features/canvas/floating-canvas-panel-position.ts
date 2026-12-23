@@ -1,6 +1,6 @@
 type Point = { x: number, y: number }
 type Size = { width: number, height: number }
-export type PanelName = 'toolbar' | 'style-panel'
+export type PanelName = 'toolbar' | 'style-panel' | 'top-capsule'
 export type PanelPosition = Point & { pinned: boolean }
 
 const docked: PanelPosition = { pinned: true, x: 0, y: 0 }

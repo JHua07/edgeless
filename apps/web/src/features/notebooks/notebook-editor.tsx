@@ -5,9 +5,11 @@ import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState } f
 import type { ReactNode, Ref } from 'react'
 import { api, HttpError } from '../../api'
 import type { CanvasExport, CanvasExportFormat } from '../canvas/canvas-export'
-import type { CanvasSyncStatus } from '../canvas/notebook-canvas'
+import { CanvasBottomLeftDock, syncMessages } from '../canvas/canvas-bottom-left-dock'
+import type { CanvasSyncStatus } from '../canvas/canvas-bottom-left-dock'
+import { FloatingCanvasPanel } from '../canvas/floating-canvas-panel'
 import type { InsertCanvasDrop } from '../drops/drop-actions'
-import { CapsuleButton, CapsulePopover, CapsuleTooltip } from './editor-capsule'
+import { CapsuleButton, CapsulePopover } from './editor-capsule'
 import { NotebookActions } from './notebook-actions'
 import { notebookKey, notebookListsKey, useNotebookCache } from './queries'
 import { SnapshotHistory, SnapshotHistoryDialog, snapshotRestoreKey } from './snapshot-history'
@@ -19,12 +21,6 @@ const backgroundOptions = [
   ['grid', { label: '网格' }],
   ['lines', { label: '横线' }],
 ] as const satisfies readonly [CanvasBackground, { label: string }][]
-const syncMessages = {
-  synced: '已连接 · 实时同步',
-  saving: '正在同步更改…',
-  waiting: '连接中…',
-  offline: '已断开，未同步更改可能会丢失',
-} satisfies Record<CanvasSyncStatus, string>
 const exportFormats = ['png', 'svg', 'pdf'] as const
 
 export function NotebookEditor({
@@ -60,6 +56,7 @@ export function NotebookEditor({
   const [transferTarget, setTransferTarget] = useState<HTMLDivElement | null>(null)
   const [pdfTarget, setPdfTarget] = useState<HTMLDivElement | null>(null)
   const [commandTarget, setCommandTarget] = useState<HTMLDivElement | null>(null)
+  const [zoomTarget, setZoomTarget] = useState<HTMLDivElement | null>(null)
   const [syncStatus, setSyncStatus] = useState<CanvasSyncStatus>('waiting')
   const [exportAction, setExportAction] = useState<CanvasExport | null>(null)
   const [exporting, setExporting] = useState(false)
@@ -146,6 +143,61 @@ export function NotebookEditor({
       }}>导出 {format.toUpperCase()}</button>)
   }
 
+  const capsuleContents = <>
+    <div className="capsule-group capsule-document" role="group" aria-label="笔记本导航">
+      <CapsuleButton label={sidebarLabel} aria-expanded={sidebarOpen}
+        aria-controls={sidebarOpen ? 'workspace-sidebar' : undefined} onClick={onToggleSidebar}>
+        <PanelLeft size={17} aria-hidden="true" />
+      </CapsuleButton>
+      <CapsuleButton label="返回笔记本列表" onClick={onBack}><ArrowLeft size={17} aria-hidden="true" /></CapsuleButton>
+      <div className="capsule-title">
+        {available && !readOnly ? <NotebookTitle notebook={notebook} />
+          : <h1 title={notebook?.title}>{notebook?.title ?? '笔记本'}</h1>}
+      </div>
+    </div>
+    {showCommands && <div className="capsule-group" role="group" aria-label="插入与中转">
+      <div className="capsule-command-host" ref={setPdfTarget} />
+      <div className="capsule-command-host canvas-command-bar" ref={setCommandTarget} />
+      <div className="capsule-command-host" ref={setTransferTarget} />
+    </div>}
+    {available && <>
+      <div className="capsule-group" role="group" aria-label="画布背景与模式">
+        <CapsulePopover label={`画布背景：${backgroundLabel}`} className="capsule-paper-options"
+          icon={<><span className="paper-preview background-swatch" data-background={background} aria-hidden="true" />
+            <ChevronDown size={11} aria-hidden="true" /></>}>
+          {close => backgroundOptions.map(([value, { label }]) => <button key={value} type="button" className="button"
+            aria-pressed={background === value} disabled={saveBackground.isPending} onClick={() => {
+              close()
+              if (value !== background) saveBackground.mutate(value)
+            }}>
+            <span className="paper-preview background-swatch" data-background={value} aria-hidden="true" />{label}
+          </button>)}
+        </CapsulePopover>
+        <CapsuleButton label={readOnly ? '切换到编辑模式' : '切换到阅读模式'} aria-pressed={readOnly}
+          onClick={() => setMode(readOnly ? 'edit' : 'read')}>
+          {readOnly ? <Pencil size={17} aria-hidden="true" /> : <BookOpen size={17} aria-hidden="true" />}
+        </CapsuleButton>
+        <div className="capsule-zoom-host" ref={setZoomTarget} />
+      </div>
+      <div className="capsule-group" role="group" aria-label="导出与笔记本操作">
+        <CapsulePopover label="导出画布 (PNG / SVG / PDF)" className="capsule-export-options" align="end"
+          icon={<Download size={17} aria-hidden="true" />}>
+          {exportButtons}
+        </CapsulePopover>
+        <SnapshotHistory key={id} notebookId={id} synced={syncStatus === 'synced'} />
+        <NotebookActions notebook={notebook} folders={folders} editor onRemove={onRemove} confirmRemove={confirmRemove} />
+      </div>
+    </>}
+    <div className="capsule-group capsule-workspace" role="group" aria-label="全局工作区">
+      <CapsuleButton label={`全局搜索 (${searchShortcut})`} aria-keyshortcuts={searchShortcut === '⌘K' ? 'Meta+K' : searchShortcut}
+        onClick={event => onOpenSearch(event.currentTarget)}><Search size={17} aria-hidden="true" /></CapsuleButton>
+      <CapsuleButton label={drawerLabel} ref={drawerToggleRef} aria-expanded={drawerOpen}
+        aria-controls={drawerOpen ? 'drop-drawer' : undefined} onClick={onToggleDrawer}>
+        <Inbox size={17} aria-hidden="true" />
+      </CapsuleButton>
+    </div>
+  </>
+
   return (
     <>
       {mobile ? <header className="topbar editor-topbar editor-topbar-mobile">
@@ -168,64 +220,9 @@ export function NotebookEditor({
             <Ellipsis size={19} aria-hidden="true" />
           </button>}
         </div>
-      </header> : <header className="topbar editor-capsule-header">
-        <div className="editor-capsule" role="group" aria-label="笔记本工具">
-          <div className="capsule-group capsule-document" role="group" aria-label="笔记本导航">
-            <CapsuleButton label={sidebarLabel} aria-expanded={sidebarOpen}
-              aria-controls={sidebarOpen ? 'workspace-sidebar' : undefined} onClick={onToggleSidebar}>
-              <PanelLeft size={17} aria-hidden="true" />
-            </CapsuleButton>
-            <CapsuleButton label="返回笔记本列表" onClick={onBack}><ArrowLeft size={17} aria-hidden="true" /></CapsuleButton>
-            <div className="capsule-title">
-              {available && !readOnly ? <NotebookTitle notebook={notebook} />
-                : <h1 title={notebook?.title}>{notebook?.title ?? '笔记本'}</h1>}
-            </div>
-            {available && <CapsuleTooltip label={syncMessage}>
-              <span className="sync-status capsule-sync" data-status={syncStatus} role="status"
-                tabIndex={0} aria-label={syncMessage}><span className="sr-only">{syncMessage}</span></span>
-            </CapsuleTooltip>}
-          </div>
-          {showCommands && <div className="capsule-group" role="group" aria-label="插入与中转">
-            <div className="capsule-command-host" ref={setPdfTarget} />
-            <div className="capsule-command-host canvas-command-bar" ref={setCommandTarget} />
-            <div className="capsule-command-host" ref={setTransferTarget} />
-          </div>}
-          {available && <>
-            <div className="capsule-group" role="group" aria-label="画布背景与模式">
-              <CapsulePopover label={`画布背景：${backgroundLabel}`} className="capsule-paper-options"
-                icon={<><span className="paper-preview background-swatch" data-background={background} aria-hidden="true" />
-                  <ChevronDown size={11} aria-hidden="true" /></>}>
-                {close => backgroundOptions.map(([value, { label }]) => <button key={value} type="button" className="button"
-                  aria-pressed={background === value} disabled={saveBackground.isPending} onClick={() => {
-                    close()
-                    if (value !== background) saveBackground.mutate(value)
-                  }}>
-                  <span className="paper-preview background-swatch" data-background={value} aria-hidden="true" />{label}
-                </button>)}
-              </CapsulePopover>
-              <CapsuleButton label={readOnly ? '切换到编辑模式' : '切换到阅读模式'} aria-pressed={readOnly}
-                onClick={() => setMode(readOnly ? 'edit' : 'read')}>
-                {readOnly ? <Pencil size={17} aria-hidden="true" /> : <BookOpen size={17} aria-hidden="true" />}
-              </CapsuleButton>
-            </div>
-            <div className="capsule-group" role="group" aria-label="导出与笔记本操作">
-              <CapsulePopover label="导出画布 (PNG / SVG / PDF)" className="capsule-export-options" align="end"
-                icon={<Download size={17} aria-hidden="true" />}>
-                {exportButtons}
-              </CapsulePopover>
-              <SnapshotHistory key={id} notebookId={id} synced={syncStatus === 'synced'} />
-              <NotebookActions notebook={notebook} folders={folders} editor onRemove={onRemove} confirmRemove={confirmRemove} />
-            </div>
-          </>}
-          <div className="capsule-group capsule-workspace" role="group" aria-label="全局工作区">
-            <CapsuleButton label={`全局搜索 (${searchShortcut})`} aria-keyshortcuts={searchShortcut === '⌘K' ? 'Meta+K' : searchShortcut}
-              onClick={event => onOpenSearch(event.currentTarget)}><Search size={17} aria-hidden="true" /></CapsuleButton>
-            <CapsuleButton label={drawerLabel} ref={drawerToggleRef} aria-expanded={drawerOpen}
-              aria-controls={drawerOpen ? 'drop-drawer' : undefined} onClick={onToggleDrawer}>
-              <Inbox size={17} aria-hidden="true" />
-            </CapsuleButton>
-          </div>
-        </div>
+      </header> : <header className="topbar editor-capsule-header" data-floating={Boolean(available)}>
+        {available ? <FloatingCanvasPanel name="top-capsule" className="editor-capsule">{capsuleContents}</FloatingCanvasPanel>
+          : <div className="editor-capsule" role="group" aria-label="笔记本工具">{capsuleContents}</div>}
       </header>}
       {mobile && showCommands && <div className="mobile-editor-strip" role="group" aria-label="画布编辑工具">
         <div ref={setCommandTarget} />
@@ -285,11 +282,14 @@ export function NotebookEditor({
           </div>
         </div>
       ) : (
-        <CanvasBoundary key={id}>
-          <Suspense fallback={<div className="canvas-message" role="status">正在加载画布工具…</div>}>
+        <CanvasBoundary key={id} fallbackDock={!mobile && <CanvasBottomLeftDock syncStatus="offline" />}>
+          <Suspense fallback={<>
+            <div className="canvas-message" role="status">正在加载画布工具…</div>
+            {!mobile && <CanvasBottomLeftDock syncStatus={syncStatus} />}
+          </>}>
             <NotebookCanvas notebookId={id} title={notebook.title} readOnly={readOnly}
               transferTarget={showCommands ? transferTarget : null} commandTarget={showCommands ? commandTarget : null}
-              pdfTarget={showCommands ? (mobile ? commandTarget : pdfTarget) : null} mobile={mobile}
+              pdfTarget={showCommands ? (mobile ? commandTarget : pdfTarget) : null} mobile={mobile} zoomTarget={mobile ? null : zoomTarget}
               restoreGeneration={notebook.restoreGeneration} initialViewport={notebook.viewport}
               initialViewportSeq={notebook.viewportSeq ?? 0} canvasBackground={background}
               onSyncStatusChange={setSyncStatus} onExportReady={onExportReady}
@@ -346,7 +346,7 @@ function NotebookTitle({ notebook }: { notebook: Notebook }) {
   )
 }
 
-class CanvasBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+class CanvasBoundary extends Component<{ children: ReactNode, fallbackDock: ReactNode }, { failed: boolean }> {
   state = { failed: false }
 
   static getDerivedStateFromError() {
@@ -355,11 +355,12 @@ class CanvasBoundary extends Component<{ children: ReactNode }, { failed: boolea
 
   render() {
     if (!this.state.failed) return this.props.children
-    return (
+    return <>
       <div className="canvas-message">
         <p role="alert">画布工具加载失败，请重新加载页面。</p>
         <button className="button" onClick={() => window.location.reload()}>重新加载</button>
       </div>
-    )
+      {this.props.fallbackDock}
+    </>
   }
 }

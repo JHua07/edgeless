@@ -1,7 +1,26 @@
+import { readFileSync } from 'node:fs'
+import type { ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { FloatingCanvasPanel } from './floating-canvas-panel'
+
 import {
   clampPanelPosition, getPanelDragPosition, readPanelPosition, savePanelPosition, togglePanelPin,
 } from './floating-canvas-panel-position'
+
+const hooks = vi.hoisted(() => ({ slot: 0, values: [] as unknown[] }))
+vi.mock('react', async importOriginal => ({
+  ...await importOriginal<typeof import('react')>(),
+  useLayoutEffect: () => {},
+  useRef: (value: unknown) => {
+    const slot = hooks.slot++
+    return hooks.values[slot] ??= { current: value }
+  },
+  useState: (value: () => unknown) => {
+    const slot = hooks.slot++
+    hooks.values[slot] ??= typeof value === 'function' ? value() : value
+    return [hooks.values[slot], (next: unknown) => { hooks.values[slot] = next }]
+  },
+}))
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -65,5 +84,66 @@ describe('floating canvas panel persistence', () => {
     vi.stubGlobal('localStorage', { getItem: fail, setItem: fail })
     expect(readPanelPosition('toolbar')).toEqual(fallback)
     expect(() => savePanelPosition('toolbar', fallback)).not.toThrow()
+  })
+})
+
+describe('integrated panel controls', () => {
+  it.each(['toolbar', 'style-panel', 'top-capsule'] as const)(
+    'captures the %s grip, clamps the drag, saves it, and returns to dock on pin or double-click', name => {
+      hooks.values = []
+      const storage = new Map<string, string>()
+      vi.stubGlobal('localStorage', { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) })
+      const shield = vi.fn()
+      const render = () => {
+        hooks.slot = 0
+        return FloatingCanvasPanel({ name, onCanvasPointer: shield, children: 'native content' })
+      }
+      const docked = render()
+      const element = {
+        getBoundingClientRect: () => ({ left: 40, top: 60, width: 100, height: 40 }),
+        offsetParent: { getBoundingClientRect: () => ({ left: 20, top: 10, width: 360, height: 240 }) },
+      }
+      docked.props.ref.current = element
+      type GripHandlers = Record<'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onDoubleClick', (event: unknown) => void>
+      type Controls = ReactElement<{ children: [ReactElement<GripHandlers>, ReactElement<{ onClick: () => void }>] }>
+      const [controls, content] = docked.props.children as [Controls, string]
+      expect(content).toBe('native content')
+      expect(controls.props.children).toHaveLength(2)
+      const [grip, pin] = controls.props.children
+      const target = { setPointerCapture: vi.fn(), hasPointerCapture: () => true, releasePointerCapture: vi.fn() }
+      const pointer = {
+        button: 0, pointerId: 3, clientX: 50, clientY: 70, currentTarget: target,
+        stopPropagation: vi.fn(),
+      }
+      const dragToEdge = () => {
+        grip.props.onPointerDown(pointer)
+        grip.props.onPointerMove({ ...pointer, clientX: -500, clientY: 2000 })
+        expect(render().props).toMatchObject({ 'data-dragging': true, 'data-pinned': false, style: { left: 8, top: 192 } })
+        expect(readPanelPosition(name).pinned).toBe(true)
+        grip.props.onPointerUp(pointer)
+        expect(readPanelPosition(name)).toEqual({ x: 8, y: 192, pinned: false })
+      }
+      dragToEdge()
+      expect(pointer.stopPropagation).toHaveBeenCalledTimes(3)
+      expect(shield).toHaveBeenCalledTimes(3)
+      expect(target.setPointerCapture).toHaveBeenCalledWith(3)
+      expect(target.releasePointerCapture).toHaveBeenCalledWith(3)
+      pin.props.onClick()
+      expect(render().props['data-pinned']).toBe(true)
+      dragToEdge()
+      grip.props.onDoubleClick(pointer)
+      expect(render().props).toMatchObject({ 'data-pinned': true, style: undefined })
+      expect(readPanelPosition(name).pinned).toBe(true)
+    },
+  )
+
+  it('docks against the canvas edges with a single surface for each panel', () => {
+    const css = readFileSync(new URL('./floating-canvas-panel.css', import.meta.url), 'utf8')
+    expect(css).toMatch(/\[data-panel=toolbar\]\[data-pinned=true\]\s*\{\s*bottom: 12px/)
+    expect(css).toMatch(/\[data-panel=style-panel\]\[data-pinned=true\]\s*\{\s*top: 68px; right: 12px/)
+    expect(css).toMatch(/\[data-panel=top-capsule\]\[data-pinned=true\]\s*\{\s*top: 12px/)
+    expect(css).toMatch(/\[data-pinned=true\]\s*\{\s*inset-inline: 0;\s*margin-inline: auto/)
+    expect(css).toMatch(/\.floating-panel-controls\s*\{[^}]*\}/)
+    expect(css.match(/\.floating-panel-controls\s*\{[^}]*\}/)?.[0]).not.toMatch(/border|background|shadow/)
   })
 })

@@ -20,7 +20,10 @@ import { CanvasInteractionMode, ReadonlyPageMenu } from './canvas-interaction-mo
 import { CanvasViewportSync } from './canvas-viewport'
 import { CanvasSyncActivity, CanvasSyncSocket } from './canvas-sync-activity'
 import type { CanvasTransferProps } from './canvas-transfer'
-import { DraggableCanvasToolbar, DraggableStylePanel } from './floating-canvas-panel'
+import { CompactDesktopStylePanel, DraggableCanvasToolbar, DraggableStylePanel } from './draggable-canvas-chrome'
+import { CanvasBottomLeftNavigation, CanvasNavigationContext, CanvasZoom } from './canvas-navigation'
+import { CanvasBottomLeftDock } from './canvas-bottom-left-dock'
+import type { CanvasSyncStatus } from './canvas-bottom-left-dock'
 import { shapeUtils, syncedShapeUtils } from './shape-utils'
 import { mindmapShapeVisibility } from './shapes/mindmap/mindmap-actions'
 import { isPdfFile } from './shapes/pdf/pdf-range'
@@ -28,6 +31,7 @@ import { isPdfFile } from './shapes/pdf/pdf-range'
 const assets = createEdgelessAssetStore()
 const editComponents = {
   Background: NotebookCanvasBackground, Grid: null, Toolbar: DraggableCanvasToolbar, StylePanel: DraggableStylePanel,
+  NavigationPanel: CanvasBottomLeftNavigation, TopPanel: CompactDesktopStylePanel,
 } satisfies TLComponents
 const readComponents = {
   ...editComponents,
@@ -36,7 +40,7 @@ const readComponents = {
   QuickActions: null,
   ActionsMenu: null,
   StylePanel: null,
-  NavigationPanel: null,
+  TopPanel: null,
   HelperButtons: null,
   ContextMenu: null,
   PageMenu: ReadonlyPageMenu,
@@ -63,7 +67,7 @@ const options: Partial<TldrawOptions> = {
   },
 }
 
-export type CanvasSyncStatus = 'synced' | 'offline' | 'waiting' | 'saving'
+const desktopOptions: Partial<TldrawOptions> = { ...options, actionShortcutsLocation: 'menu' }
 
 type CanvasProps = CanvasTransferProps & {
   notebookId: string
@@ -74,6 +78,7 @@ type CanvasProps = CanvasTransferProps & {
   readOnly: boolean
   commandTarget: HTMLElement | null
   pdfTarget: HTMLElement | null
+  zoomTarget: HTMLElement | null
   mobile: boolean
   title: string
   onUnsyncedRiskChange: (hasRisk: boolean) => void
@@ -103,7 +108,7 @@ export default function NotebookCanvas(props: CanvasProps) {
   )
 }
 
-function CanvasSession({ notebookId, restoreGeneration, initialViewport, initialViewportSeq, canvasBackground, readOnly, commandTarget, pdfTarget, mobile, title,
+function CanvasSession({ notebookId, restoreGeneration, initialViewport, initialViewportSeq, canvasBackground, readOnly, commandTarget, pdfTarget, zoomTarget, mobile, title,
   onUnsyncedRiskChange, onSyncStatusChange, onExportReady, retry, ...transfer }: CanvasProps & { retry: () => void }) {
   const client = useQueryClient()
   const [pending, setPending] = useState(false)
@@ -220,27 +225,33 @@ function CanvasSession({ notebookId, restoreGeneration, initialViewport, initial
     <>
       {store.status === 'synced-remote' ? (
         <div className="canvas-container">
-          <CanvasBackgroundMode.Provider value={canvasBackground}>
-            <Tldraw store={store} shapeUtils={shapeUtils} getShapeVisibility={mindmapShapeVisibility} licenseKey={import.meta.env.VITE_TLDRAW_LICENSE_KEY || undefined}
-              locale="zh-cn" maxAssetSize={maxAssetSize} options={options} components={readOnly ? readComponents : editComponents} overrides={overrides}>
-              <CanvasInteractionMode readOnly={readOnly} />
-              <CanvasViewportSync notebookId={notebookId} restoreGeneration={restoreGeneration}
-                initialViewport={initialViewport} initialViewportSeq={initialViewportSeq} />
-              <CanvasTransfer {...transfer} pdfTarget={pdfTarget} mobile={mobile} />
-              <CanvasCommands target={commandTarget} mobile={mobile} />
-              <CanvasExportBridge title={title} onExportReady={onExportReady} />
-            </Tldraw>
-          </CanvasBackgroundMode.Provider>
+          <CanvasNavigationContext.Provider value={{ mobile, readOnly, syncStatus }}>
+            <CanvasBackgroundMode.Provider value={canvasBackground}>
+              <Tldraw store={store} shapeUtils={shapeUtils} getShapeVisibility={mindmapShapeVisibility} licenseKey={import.meta.env.VITE_TLDRAW_LICENSE_KEY || undefined}
+                locale="zh-cn" maxAssetSize={maxAssetSize} options={mobile ? options : desktopOptions} components={readOnly ? readComponents : editComponents} overrides={overrides}>
+                <CanvasInteractionMode readOnly={readOnly} />
+                <CanvasViewportSync notebookId={notebookId} restoreGeneration={restoreGeneration}
+                  initialViewport={initialViewport} initialViewportSeq={initialViewportSeq} />
+                <CanvasTransfer {...transfer} pdfTarget={pdfTarget} mobile={mobile} />
+                <CanvasCommands target={commandTarget} mobile={mobile} />
+                {!mobile && zoomTarget && <CanvasZoom target={zoomTarget} />}
+                <CanvasExportBridge title={title} onExportReady={onExportReady} />
+              </Tldraw>
+            </CanvasBackgroundMode.Provider>
+          </CanvasNavigationContext.Provider>
         </div>
       ) : (
-        <div className="canvas-message">
-          {failed ? (
-            <>
-              <p role="alert">无法连接画布。请检查网络后重试。</p>
-              <button className="button" onClick={retry}>重试连接</button>
-            </>
+        <>
+          <div className="canvas-message">
+            {failed ? (
+              <>
+                <p role="alert">无法连接画布。请检查网络后重试。</p>
+                <button className="button" onClick={retry}>重试连接</button>
+              </>
           ) : <p role="status">正在同步画布…</p>}
         </div>
+        {!mobile && <CanvasBottomLeftDock syncStatus={syncStatus} />}
+        </>
       )}
     </>
   )

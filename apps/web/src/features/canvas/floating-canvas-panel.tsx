@@ -1,38 +1,24 @@
-import { GripHorizontal, GripVertical, Pin, PinOff } from 'lucide-react'
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { GripVertical, Pin, PinOff } from 'lucide-react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { PointerEvent, ReactNode } from 'react'
-import { DefaultStylePanel, DefaultToolbar, useEditor, useRelevantStyles } from 'tldraw'
-import type { DefaultToolbarProps, TLUiStylePanelProps } from 'tldraw'
 import {
   clampPanelPosition, getPanelDragPosition, readPanelPosition, savePanelPosition, togglePanelPin,
 } from './floating-canvas-panel-position'
 import type { PanelName, PanelPosition } from './floating-canvas-panel-position'
 import './floating-canvas-panel.css'
 
-const desktopQuery = '(width >= 768px)'
-const isDesktop = () => window.matchMedia(desktopQuery).matches
-function subscribeDesktop(callback: () => void) {
-  const media = window.matchMedia(desktopQuery)
-  media.addEventListener('change', callback)
-  return () => media.removeEventListener('change', callback)
-}
+const gripLabels = {
+  toolbar: '按住拖动工具栏，双击固定归位',
+  'style-panel': '按住拖动样式面板，双击固定归位',
+  'top-capsule': '按住拖动笔记本工具栏，双击固定归位',
+} satisfies Record<PanelName, string>
 
-export function DraggableCanvasToolbar(props: DefaultToolbarProps) {
-  const desktop = useSyncExternalStore(subscribeDesktop, isDesktop, () => false)
-  return desktop ? <FloatingCanvasPanel name="toolbar"><DefaultToolbar {...props} /></FloatingCanvasPanel>
-    : <DefaultToolbar {...props} />
-}
-
-export function DraggableStylePanel(props: TLUiStylePanelProps) {
-  const desktop = useSyncExternalStore(subscribeDesktop, isDesktop, () => false)
-  const styles = useRelevantStyles()
-  if (props.isMobile || !desktop) return <DefaultStylePanel {...props} />
-  if (!styles) return null
-  return <FloatingCanvasPanel name="style-panel"><DefaultStylePanel {...props} styles={styles} /></FloatingCanvasPanel>
-}
-
-function FloatingCanvasPanel({ name, children }: { name: PanelName, children: ReactNode }) {
-  const editor = useEditor()
+export function FloatingCanvasPanel({ name, className, children, onCanvasPointer }: {
+  name: PanelName
+  className?: string
+  children: ReactNode
+  onCanvasPointer?: (event: PointerEvent) => void
+}) {
   const panel = useRef<HTMLDivElement>(null)
   const [position, setPosition] = useState(() => readPanelPosition(name))
   const currentPosition = useRef(position)
@@ -46,10 +32,9 @@ function FloatingCanvasPanel({ name, children }: { name: PanelName, children: Re
   const snapFrom = useRef<DOMRect>(null)
   const snapAnimation = useRef<Animation>(null)
 
-  // tldraw's transformed layout is the containing block for fixed descendants.
   function measure() {
     const element = panel.current!
-    const layout = element.closest<HTMLElement>('.tlui-layout') ?? editor.getContainer()
+    const layout = element.offsetParent ?? element
     return { bounds: layout.getBoundingClientRect(), rect: element.getBoundingClientRect() }
   }
 
@@ -62,7 +47,7 @@ function FloatingCanvasPanel({ name, children }: { name: PanelName, children: Re
   useLayoutEffect(() => {
     const element = panel.current
     if (!element) return
-    const layout = element.closest<HTMLElement>('.tlui-layout') ?? editor.getContainer()
+    const layout = element.offsetParent ?? element
     function clamp() {
       const previous = currentPosition.current
       if (!element || previous.pinned) return
@@ -83,7 +68,7 @@ function FloatingCanvasPanel({ name, children }: { name: PanelName, children: Re
       window.removeEventListener('resize', clamp)
       if (drag.current?.moved) savePanelPosition(name, currentPosition.current)
     }
-  }, [editor, name])
+  }, [name])
 
   useLayoutEffect(() => {
     const previous = snapFrom.current
@@ -100,8 +85,7 @@ function FloatingCanvasPanel({ name, children }: { name: PanelName, children: Re
 
   function shield(event: PointerEvent) {
     event.stopPropagation()
-    editor.markEventAsHandled(event)
-    editor.markEventAsHandled(event.nativeEvent)
+    onCanvasPointer?.(event)
   }
 
   function startDrag(event: PointerEvent<HTMLButtonElement>) {
@@ -148,14 +132,14 @@ function FloatingCanvasPanel({ name, children }: { name: PanelName, children: Re
     update(next, true)
   }
 
-  const Grip = name === 'toolbar' ? GripVertical : GripHorizontal
   const PinIcon = position.pinned ? Pin : PinOff
   const pinLabel = position.pinned ? '已固定（点击解锁自由拖动）' : '自由浮动（点击固定回默认位置）'
-  const gripLabel = '拖动调整位置，双击恢复固定'
+  const gripLabel = gripLabels[name]
 
-  return <div className="floating-canvas-panel" ref={panel} data-panel={name} data-pinned={position.pinned}
+  return <div className={className ? `floating-canvas-panel ${className}` : 'floating-canvas-panel'} ref={panel}
+    role={name === 'top-capsule' ? 'group' : undefined} aria-label={name === 'top-capsule' ? '笔记本工具' : undefined} data-panel={name} data-pinned={position.pinned}
     data-dragging={dragging} style={position.pinned ? undefined : { left: position.x, top: position.y }}>
-    <div className="floating-panel-controls" onPointerDown={shield} onPointerMove={shield} onPointerUp={shield}>
+    <div className="floating-panel-controls" onPointerDown={shield} onPointerMove={shield} onPointerUp={shield} onPointerCancel={shield}>
       <button type="button" className="floating-panel-grip" aria-label={gripLabel} title={gripLabel}
         onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
         onLostPointerCapture={endDrag} onDoubleClick={event => {
@@ -164,9 +148,10 @@ function FloatingCanvasPanel({ name, children }: { name: PanelName, children: Re
         }} onClick={event => {
           if (event.detail === 0 && !currentPosition.current.pinned) togglePin()
         }}>
-        <Grip size={13} aria-hidden="true" />
+        {name === 'style-panel' ? <span className="floating-panel-grabber" aria-hidden="true" />
+          : <GripVertical size={13} aria-hidden="true" />}
       </button>
-      <button type="button" aria-label={pinLabel} title={pinLabel} aria-pressed={position.pinned} onClick={togglePin}>
+      <button className="floating-panel-pin" type="button" aria-label={pinLabel} title={pinLabel} aria-pressed={position.pinned} onClick={togglePin}>
         <PinIcon size={13} aria-hidden="true" />
       </button>
     </div>

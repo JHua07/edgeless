@@ -426,9 +426,21 @@ button.nav-item:is([aria-current], [data-active=true]), .drawer-toggle[aria-expa
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-xs);
 }
-.quick-notebooks .notebook-card:hover { background: var(--line); }
+.quick-notebooks .notebook-card {
+  align-items: center;
+  transition: background-color var(--dur-fast), box-shadow var(--dur-fast);
+}
+.quick-notebooks .notebook-card:hover { background: color-mix(in srgb, var(--line) 68%, transparent); }
+.quick-notebooks .notebook-card:has(.notebook-open[aria-current]) {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 var(--accent);
+}
+.quick-notebooks .notebook-card:has(.notebook-open[aria-current]):hover {
+  background: color-mix(in srgb, var(--accent-soft) 90%, var(--accent) 10%);
+}
 .notebook-card .notebook-open { display: flex; flex: 1; flex-direction: column; min-width: 0; border-radius: inherit; text-align: left; }
 .notebook-card .notebook-open[aria-current] { background: var(--accent-soft); color: var(--accent-hover); }
+.quick-notebooks .notebook-open[aria-current] { background: transparent; }
 .paper-preview {
   --paper-mark: color-mix(in srgb, var(--ink) 22%, transparent);
   --paper-step: 11px;
@@ -472,8 +484,22 @@ button.nav-item:is([aria-current], [data-active=true]), .drawer-toggle[aria-expa
 .notebook-grid .notebook-more { position: absolute; top: 59px; right: 5px; width: 31px; min-height: 31px; margin: 0; }
 .quick-notebooks { display: grid; gap: 3px; }
 .quick-notebooks .notebook-open { font-size: .83rem; }
-.quick-notebooks .notebook-card-details { gap: 4px; padding: 8px; }
-.quick-notebooks .notebook-more { width: 28px; min-height: 32px; margin: 2px; }
+.quick-notebooks .notebook-card-details { gap: 4px; padding: 8px 4px 8px 10px; }
+.quick-notebooks .notebook-more {
+  align-self: center;
+  width: 28px;
+  min-height: 28px;
+  margin: 0 5px 0 2px;
+  border-radius: 7px;
+  opacity: .42;
+  transition: opacity var(--dur-fast), background-color var(--dur-fast), color var(--dur-fast);
+}
+.quick-notebooks .notebook-card:is(:hover, :focus-within) .notebook-more { opacity: 1; }
+.quick-notebooks .notebook-card:has(.notebook-open[aria-current]) .notebook-more:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: transparent;
+  color: var(--accent-hover);
+}
 .quick-notebooks .badge { font-size: .69rem; }
 .notebook-empty { padding: 40px 16px; border: 1px dashed var(--line-strong); border-radius: var(--radius-card); color: var(--ink-secondary); text-align: center; }
 .topbar h1 .badge { margin-left: 9px; }

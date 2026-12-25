@@ -20,27 +20,57 @@ export type JsonPreviewData = { formatted: string, raw: string, valid: boolean, 
 
 const MiB = 1024 * 1024
 const maxColumns = 50
-const sheetPattern = /^xl\/worksheets\/sheet\d+\.xml$/
-const slidePattern = /^ppt\/slides\/slide\d+\.xml$/
+const sheetPattern = /^xl\/worksheets\/[^/]+\.xml$/i
+const slidePattern = /^ppt\/slides\/slide\d+\.xml$/i
+const slideRelPattern = /^ppt\/slides\/_rels\/slide\d+\.xml\.rels$/i
 const mediaPattern = /^ppt\/media\/[^/\\]+\.(png|jpe?g|webp|gif)$/i
 
+function normalizeEntryPath(name: string) {
+  return name.replace(/\\/g, '/').replace(/^\/+/, '')
+}
+
+function isOle2Container(bytes: Uint8Array) {
+  return bytes.length >= 8
+    && bytes[0] === 0xD0 && bytes[1] === 0xCF && bytes[2] === 0x11 && bytes[3] === 0xE0
+    && bytes[4] === 0xA1 && bytes[5] === 0xB1 && bytes[6] === 0x1A && bytes[7] === 0xE1
+}
+
+function isZipContainer(bytes: Uint8Array) {
+  return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4B
+    && (bytes[2] === 0x03 || bytes[2] === 0x05 || bytes[2] === 0x07)
+}
+
 async function openArchive(input: Uint8Array | ArrayBuffer, kind: 'xlsx' | 'pptx') {
-  if (input.byteLength > 20 * MiB) throw new Error('Office 文件超过预览上限')
+  const raw = input instanceof Uint8Array ? input : new Uint8Array(input)
+  if (raw.byteLength > 20 * MiB) throw new Error('Office 文件超过 20 MiB 预览上限')
+  if (isOle2Container(raw)) {
+    throw new Error('此文档可能受密码保护或实际为旧版二进制格式，请下载后查看')
+  }
+  if (!isZipContainer(raw)) {
+    throw new Error('文件格式异常（不是有效的 Office 压缩包），请下载后查看')
+  }
   const { unzipSync } = await import('fflate')
   let count = 0
   let bytes = 0
   let images = 0
   let truncated = false
-  const files = unzipSync(input instanceof Uint8Array ? input : new Uint8Array(input), {
+  const extracted = unzipSync(raw, {
     filter({ name, originalSize, size, compression }) {
-      if (++count > 2048) throw new Error('Office 文件条目过多')
-      const media = kind === 'pptx' && mediaPattern.test(name)
+      if (++count > 2048) throw new Error('Office 文件内部条目过多，请下载后查看')
+      const normalized = normalizeEntryPath(name)
+      const lower = normalized.toLowerCase()
+      const media = kind === 'pptx' && mediaPattern.test(normalized)
       const xml = kind === 'xlsx'
-        ? sheetPattern.test(name) || ['xl/workbook.xml', 'xl/_rels/workbook.xml.rels', 'xl/sharedStrings.xml'].includes(name)
-        : slidePattern.test(name) || /^ppt\/slides\/_rels\/slide\d+\.xml\.rels$/.test(name)
-          || ['ppt/presentation.xml', 'ppt/_rels/presentation.xml.rels'].includes(name)
+        ? sheetPattern.test(normalized)
+          || lower === 'xl/workbook.xml'
+          || lower === 'xl/_rels/workbook.xml.rels'
+          || lower === 'xl/sharedstrings.xml'
+        : slidePattern.test(normalized)
+          || slideRelPattern.test(normalized)
+          || lower === 'ppt/presentation.xml'
+          || lower === 'ppt/_rels/presentation.xml.rels'
       if (!xml && !media) return false
-      if (!Number.isSafeInteger(originalSize) || originalSize < 0 || (compression === 0 && size !== originalSize)) {
+      if (!Number.isSafeInteger(originalSize) || originalSize < 0 || (compression === 0 && originalSize > 0 && size !== originalSize)) {
         throw new Error('Office 文件条目大小异常')
       }
       if (media) {
@@ -51,19 +81,44 @@ async function openArchive(input: Uint8Array | ArrayBuffer, kind: 'xlsx' | 'pptx
         images += originalSize
       }
       bytes += originalSize
-      if (originalSize > 8 * MiB || bytes > 32 * MiB) throw new Error('Office 文档解压后超过预览上限')
+      if (originalSize > 8 * MiB || bytes > 32 * MiB) throw new Error('Office 文档解压后超过预览上限，请下载查看')
       return true
     },
   })
+  const files: Files = {}
+  for (const [entryName, data] of Object.entries(extracted)) {
+    files[normalizeEntryPath(entryName)] = data
+  }
   return { files, truncated }
 }
 
 type Files = Record<string, Uint8Array>
 
+function findEntryBytes(files: Files, path: string): Uint8Array | undefined {
+  const direct = files[path]
+  if (direct) return direct
+  const lower = path.toLowerCase()
+  for (const [key, value] of Object.entries(files)) {
+    if (key.toLowerCase() === lower) return value
+  }
+  return undefined
+}
+
+function decodeXmlBytes(bytes: Uint8Array): string {
+  if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE) {
+    return new TextDecoder('utf-16le').decode(bytes.subarray(2))
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xFE && bytes[1] === 0xFF) {
+    return new TextDecoder('utf-16be').decode(bytes.subarray(2))
+  }
+  const text = new TextDecoder('utf-8').decode(bytes)
+  return text.replace(/^\uFEFF/, '')
+}
+
 function xml(files: Files, path: string) {
-  const bytes = files[path]
+  const bytes = findEntryBytes(files, path)
   if (!bytes) return null
-  const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  const source = decodeXmlBytes(bytes)
   // Only read text and attributes from an inert XML document. Never resolve DTDs or embed XML nodes.
   if (/<!DOCTYPE|<!ENTITY/i.test(source)) throw new Error('不支持带 DTD 的 Office 文档')
   const doc = new DOMParser().parseFromString(source, 'application/xml')
@@ -80,7 +135,8 @@ function runs(parent: Element) {
 }
 
 function relationshipId(node: Element, name: string) {
-  return Array.from(node.attributes).find(attr => attr.prefix && attr.localName === name)?.value ?? ''
+  const prefixed = Array.from(node.attributes).find(attr => attr.prefix && attr.localName === name)?.value
+  return prefixed ?? node.getAttribute(name) ?? ''
 }
 
 function relationships(files: Files, path: string) {
@@ -104,16 +160,19 @@ function relationships(files: Files, path: string) {
 function orderedParts(files: Files, path: string, tag: string, pattern: RegExp) {
   const rels = relationships(files, path)
   const sorted = Object.keys(files).filter(name => pattern.test(name)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+  const byLower = new Map(Object.keys(files).map(key => [key.toLowerCase(), key]))
   const declarations = elements(xml(files, path), tag)
   if (!declarations.length) return sorted.map(path => ({ path, name: '' }))
   const seen = new Set<string>()
-  return declarations.flatMap((node, index) => {
+  const resolved = declarations.flatMap((node, index) => {
     const id = relationshipId(node, 'id')
-    const part = id && rels.size ? rels.get(id) : sorted[index]
+    const rawPart = id && rels.size ? rels.get(id) : sorted[index]
+    const part = rawPart ? byLower.get(rawPart.toLowerCase()) : undefined
     if (!part || !pattern.test(part) || !files[part] || seen.has(part)) return []
     seen.add(part)
     return [{ path: part, name: node.getAttribute('name') ?? '' }]
   })
+  return resolved.length ? resolved : sorted.map(path => ({ path, name: '' }))
 }
 
 function columnIndex(ref: string, fallback: number) {
@@ -218,9 +277,11 @@ export async function parsePptxPreview(input: Uint8Array | ArrayBuffer): Promise
     }
     const title = titles.join(' ') || paragraphs.shift() || '幻灯片 ' + (i + 1)
     const rels = relationships(files, path)
+    const byLower = new Map(Object.keys(files).map(key => [key.toLowerCase(), key]))
     const images = new Set<string>()
     for (const blip of elements(doc, 'blip')) {
-      const src = rels.get(relationshipId(blip, 'embed'))
+      const rawSrc = rels.get(relationshipId(blip, 'embed'))
+      const src = rawSrc ? byLower.get(rawSrc.toLowerCase()) : undefined
       if (!src || !mediaPattern.test(src) || !files[src]) continue
       if (images.size >= 12) {
         truncated = true

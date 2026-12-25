@@ -178,6 +178,22 @@ describe('OOXML document extraction', () => {
     )))).rejects.toThrow('条目过多')
     await expect(parseXlsxPreview(zipSync({ [path]: new Uint8Array(8 * 1024 * 1024 + 1) }))).rejects.toThrow('解压')
   })
+
+  it('handles case-insensitive WPS/Office entry names, UTF-8 BOM, and detects encrypted OLE2 containers', async () => {
+    const encoder = new TextEncoder()
+    const withBom = (text: string) => new Uint8Array([0xEF, 0xBB, 0xBF, ...encoder.encode(text)])
+    const workbook = zipSync({
+      'xl/Workbook.xml': withBom('<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="销售" r:id="rId1"/></sheets></workbook>'),
+      'xl/_rels/Workbook.xml.rels': withBom('<Relationships><Relationship Id="rId1" Target="/xl/worksheets/Sheet1.xml"/></Relationships>'),
+      'xl/SharedStrings.xml': withBom('<sst><si><t>季度</t></si></sst>'),
+      'xl/worksheets/Sheet1.xml': withBom('<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>42</v></c></row></sheetData></worksheet>'),
+    })
+    const parsed = await parseXlsxPreview(workbook)
+    expect(parsed.sheets).toEqual([{ name: '销售', rows: [['季度', '42']] }])
+
+    const ole2 = new Uint8Array([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0, 0, 0, 0])
+    await expect(parseXlsxPreview(ole2)).rejects.toThrow(/密码保护|二进制格式/)
+  })
 })
 
 describe('structured text', () => {

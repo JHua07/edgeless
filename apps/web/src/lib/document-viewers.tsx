@@ -74,19 +74,43 @@ export function DocumentContentViewer(props: DocumentContentViewerProps): JSX.El
   return <div key={kind + ':' + id} className="document-viewer" data-compact={compact || undefined}>{content()}</div>
 }
 
+function isStaleChunkError(cause: unknown): boolean {
+  const message = cause instanceof Error ? cause.message : String(cause ?? '')
+  return /dynamically imported module|Loading chunk|Importing a module script failed|Failed to fetch/i.test(message)
+}
+
 function Loaded<T>({ id, load, children }: { id: string, load: (id: string) => Promise<T>, children: (data: T) => ReactNode }) {
   const [data, setData] = useState<T>()
-  const [failed, setFailed] = useState(false)
+  const [failure, setFailure] = useState<{ message: string; staleChunk?: boolean } | null>(null)
   useEffect(() => {
     let cancelled = false
+    setData(undefined)
+    setFailure(null)
     void load(id).then(result => {
       if (!cancelled) setData(result)
-    }).catch(() => {
-      if (!cancelled) setFailed(true)
+    }).catch(cause => {
+      if (cancelled) return
+      if (isStaleChunkError(cause)) {
+        setFailure({ message: '页面版本刚更新，预览组件已失效，请刷新页面后再打开。', staleChunk: true })
+        return
+      }
+      const detail = cause instanceof Error && /[\u4e00-\u9fff]/.test(cause.message) ? cause.message : ''
+      setFailure({ message: detail || '文档无法解析或超过预览限制，请下载原文件查看。' })
     })
     return () => { cancelled = true }
   }, [id, load])
-  if (failed) return <p className="glance-status error" role="alert">文档无法解析或超过预览限制，请下载原文件查看。</p>
+  if (failure) {
+    return (
+      <div className="glance-status" role="alert">
+        <p className="error">{failure.message}</p>
+        {failure.staleChunk && (
+          <button type="button" className="button primary" onClick={() => window.location.reload()}>
+            刷新页面
+          </button>
+        )}
+      </div>
+    )
+  }
   if (!data) return <p className="glance-status muted" role="status">正在加载文档内容…</p>
   return children(data)
 }

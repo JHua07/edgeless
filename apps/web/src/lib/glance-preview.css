@@ -278,9 +278,14 @@
 .glance-media-stage audio { width: min(460px, 90%); }
 
 .glance-status {
-  display: grid;
-  place-items: center;
-  min-height: 260px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 220px;
+  padding: 20px;
+  text-align: center;
   font-size: .9rem;
 }
 

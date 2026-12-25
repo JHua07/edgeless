@@ -238,8 +238,15 @@ export function loadDocxPreview(assetId: string): Promise<DocxPreviewData> {
     const response = await fetch(api.assetContentUrl(assetId, 'raw'), { credentials: 'include' })
     if (!response.ok) throw new Error('无法读取 Word 文档')
     const arrayBuffer = await response.arrayBuffer()
+    const bytes = new Uint8Array(arrayBuffer)
+    if (bytes.length >= 8 && bytes[0] === 0xD0 && bytes[1] === 0xCF && bytes[2] === 0x11 && bytes[3] === 0xE0) {
+      throw new Error('此 Word 文档受密码保护或实际为旧版 .doc 二进制格式，请下载后查看')
+    }
     const mod = await import('mammoth/mammoth.browser')
-    const mammothApi = mod.default
+    const mammothApi = mod.default ?? (mod as unknown as { convertToHtml?: typeof mod.default.convertToHtml })
+    if (typeof mammothApi?.convertToHtml !== 'function') {
+      throw new Error('Word 预览组件加载失败，请刷新页面后重试')
+    }
     const result = await mammothApi.convertToHtml({ arrayBuffer })
     const html = sanitizeDocumentHtml(result.value)
     let plain = ''

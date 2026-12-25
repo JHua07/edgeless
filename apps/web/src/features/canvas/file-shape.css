@@ -361,34 +361,6 @@
   white-space: nowrap;
 }
 
-.canvas-doc-win-focus-pill {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 7px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--ink-secondary);
-  font-size: 10.5px;
-  font-weight: 550;
-  white-space: nowrap;
-}
-.canvas-doc-win-focus-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--success, #16804B);
-}
-.canvas-doc-win-focus-pill[data-paused=true] {
-  color: var(--muted, var(--ink-secondary));
-  background: var(--bg-subtle);
-}
-.canvas-doc-win-focus-pill[data-paused=true] .canvas-doc-win-focus-dot {
-  background: var(--line-strong);
-}
-
 .canvas-doc-win-lock-pill {
   flex: none;
   padding: 1px 6px;

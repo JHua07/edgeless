@@ -96,7 +96,7 @@ function Pager({ current, count, unit, jump, paused }: {
 }) {
   const [draft, setDraft] = useState<string | null>(null)
   return (
-    <div className="document-controls">
+    <div className="document-controls" data-render-paused={paused ? 'true' : undefined}>
       <button type="button" aria-label="上一页" title="上一页" disabled={current === 1} onClick={() => jump(current - 1)}>
         <ChevronLeft size={16} /><span>上一页</span>
       </button>
@@ -117,7 +117,6 @@ function Pager({ current, count, unit, jump, paused }: {
       <button type="button" aria-label="下一页" title="下一页" disabled={current === count} onClick={() => jump(current + 1)}>
         <span>下一页</span><ChevronRight size={16} />
       </button>
-      {paused && <span className="document-paused" role="status">失焦已暂停渲染其他页面</span>}
     </div>
   )
 }

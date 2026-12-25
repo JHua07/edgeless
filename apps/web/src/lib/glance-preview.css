@@ -354,12 +354,6 @@
   text-align: center;
   color: var(--ink);
 }
-.document-paused {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--bg-subtle);
-  font-size: 11px;
-}
 .document-notice {
   margin: 0;
   padding: 5px 12px;

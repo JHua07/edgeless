@@ -105,16 +105,6 @@ export function InlineDocumentWindow({ shape, onOpenGlance, onCollapseToSticker 
           {kind === 'pdf' && pdfPageCount !== null && (
             <span className="canvas-doc-win-meta">{pdfPageCount} 页</span>
           )}
-          {kind === 'pdf' && ready && (
-            <span
-              className="canvas-doc-win-focus-pill"
-              data-paused={isWindowActive ? undefined : 'true'}
-              title={isWindowActive ? '窗口已激活，实时高清渲染中' : '移入鼠标或点击窗口恢复渲染'}
-            >
-              <span className="canvas-doc-win-focus-dot" aria-hidden="true" />
-              {isWindowActive ? '渲染中' : '失焦已暂停渲染'}
-            </span>
-          )}
           {locked && (
             <span className="canvas-doc-win-lock-pill" title="窗口位置与尺寸已锁定">已锁定</span>
           )}
